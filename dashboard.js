@@ -565,6 +565,7 @@ function renderStock() {
         <div>
           <div class="stock-name">${esc(i.item_name)}${i.active ? '' : ' <span class="badge neutral">ปิดขาย</span>'}</div>
           <div class="small" style="margin-top:3px">${stockBadge(lv)} ${lv !== 'untracked' ? `<span class="muted">เตือนเมื่อเหลือ ≤ ${fmtQty(alert)}</span>` : ''}</div>
+          <div class="small muted">ต้นทุน ${i.cost_price !== null && i.cost_price !== undefined ? baht(i.cost_price, 2) + ' ฿/แพ็ค' : 'ยังไม่ได้ตั้ง'}</div>
         </div>
         <div class="stock-qty num">${lv === 'untracked' ? '–' : fmtQty(i.stock_qty)}<br><small>แพ็ค</small></div>
         ${packs.length ? `<div class="stock-links">ใช้ร่วมกับ: ${packs.map(p => `${esc(p.item_name)} (ตัด ${fmtQty(p.stock_per_unit)} แพ็ค/ชุด)`).join(', ')}</div>` : ''}
@@ -579,7 +580,7 @@ function renderStock() {
   const moves = (d.moves || []).filter(m => m.store_id === sid).slice(0, 30).map(m => `
     <tr>
       <td class="small">${esc(m.timestamp.slice(5, 16))}</td>
-      <td>${esc(m.item_name)}<div class="small muted">${esc(m.type)}${m.note ? ' · ' + esc(m.note) : ''}${m.user_name ? ' · ' + esc(m.user_name) : ''}</div></td>
+      <td>${esc(m.item_name)}<div class="small muted">${esc(m.type)}${m.total_price !== null && m.total_price !== undefined ? ` · ${baht(m.total_price, 2)} ฿ (${baht(m.unit_cost, 2)}/แพ็ค)` : ''}${m.note ? ' · ' + esc(m.note) : ''}${m.user_name ? ' · ' + esc(m.user_name) : ''}</div></td>
       <td class="r num"><b>${m.change > 0 ? '+' : ''}${fmtQty(m.change)}</b></td>
       <td class="r num">${m.balance_after === '' ? '-' : fmtQty(m.balance_after)}</td>
     </tr>`).join('');
@@ -719,9 +720,18 @@ function renderLineJs() {
       return `<div class="list-item"><div class="top"><span>${esc(fmtTime(r.startedAt))} · ${r.trigger === 'manual' ? 'สั่งเอง' : 'ตามตาราง'}</span>${badge}</div><div class="meta">${esc(r.summary || '')}</div></div>`;
     }).join('') || '<div class="muted small">ยังไม่มีประวัติ</div>';
 
+    const pending = pendingAutoPost();
+    const shownOn = pending ? pending.enabled : !!cfg.enabled;
     body = `
       <div class="grid grid-2">
-        <div class="card kpi"><div class="label">ตารางโพสต์</div><div class="value">${cfg.enabled ? 'เปิด' : 'ปิด'}</div><div class="sub">ทุก ${esc(cfg.intervalMinutes)} นาที${cfg.onlyWhenOpen ? ' · เฉพาะตอนร้านเปิด' : ''}</div></div>
+        <div class="card kpi">
+          <div class="label">โพสต์อัตโนมัติตามตาราง</div>
+          <div class="switch-row">
+            <span class="value">${shownOn ? 'เปิด' : 'ปิด'}</span>
+            <button type="button" class="switch${shownOn ? ' on' : ''}${pending ? ' pending' : ''}" role="switch" aria-checked="${shownOn}" data-act="lj-toggle" ${pending ? 'disabled' : ''} aria-label="เปิดหรือปิดการโพสต์อัตโนมัติ"><span class="knob"></span></button>
+          </div>
+          <div class="sub">${pending ? '⏳ กำลังส่งไปที่คอม… (ไม่เกิน ~2 นาที)' : `ทุก ${esc(cfg.intervalMinutes)} นาที${cfg.onlyWhenOpen ? ' · เฉพาะตอนร้านเปิด' : ''}`}</div>
+        </div>
         <div class="card kpi"><div class="label">รอบถัดไป</div><div class="value" style="font-size:18px">${esc(fmtTime(st.nextRunAt))}</div><div class="sub">${st.running ? '⏳ กำลังโพสต์อยู่' : (st.store_open === false && cfg.onlyWhenOpen ? '🌙 ร้านปิด — จะข้ามรอบ' : '')}</div></div>
       </div>
       <div class="section btn-row">
@@ -761,6 +771,44 @@ function renderLineJs() {
       <div class="section-head"><h2>คำสั่งล่าสุด</h2></div>
       <div class="card list">${cmds}</div>
     </div>`;
+}
+
+/** The newest set_config the shop PC hasn't confirmed yet, or null. */
+function pendingAutoPost() {
+  const c = (state.data.linejs_commands || []).find(x => x.cmd === 'set_config');
+  if (!c || (c.status !== 'pending' && c.status !== 'sent') || !c.payload) return null;
+  return { enabled: !!c.payload.enabled };
+}
+
+/** Flip enabled only; everything else in the schedule stays exactly as it is
+ *  (no startDate/startTime -> LineJs keeps its current anchor). */
+async function toggleAutoPost() {
+  const st = (state.data.linejs || {}).status || {};
+  const cfg = st.config || {};
+  const next = !cfg.enabled;
+  if (!next && !confirm('ปิดการโพสต์อัตโนมัติ?\nรอบตามตารางจะหยุดจนกว่าจะเปิดใหม่ (ปุ่ม "โพสต์เลยตอนนี้" ยังใช้ได้)')) return;
+  await ownerAction('lineJsCommand', {
+    cmd: 'set_config',
+    payload: {
+      enabled: next,
+      onlyWhenOpen: cfg.onlyWhenOpen !== false,
+      intervalMinutes: Number(cfg.intervalMinutes) || 67,
+      timeoutMinutes: Number(cfg.timeoutMinutes) || 15,
+    },
+  }, next ? 'สั่งเปิดแล้ว — คอมจะรับภายใน ~2 นาที' : 'สั่งปิดแล้ว — คอมจะรับภายใน ~2 นาที');
+  scheduleConfirmRefresh();
+}
+
+/** Re-read the dashboard after the PC has had time to sync (it syncs every
+ *  2 minutes), until the switch's pending state clears. Max 4 tries. */
+let confirmTimer = null;
+function scheduleConfirmRefresh(tries = 4) {
+  clearTimeout(confirmTimer);
+  if (tries <= 0) return;
+  confirmTimer = setTimeout(async () => {
+    await load({ fresh: true });
+    if (state.data && pendingAutoPost()) scheduleConfirmRefresh(tries - 1);
+  }, 70000);
 }
 
 /* ---------------- tab: system ---------------- */
@@ -819,11 +867,45 @@ function itemOptions(storeId, selected, { includeNone = false, exclude } = {}) {
 
 function formReceive(itemId) {
   const it = itemById(itemId);
+  const packs = (state.data.inventory || []).filter(x => x.stock_item_id === itemId);
+  const curCost = it.cost_price !== null && it.cost_price !== undefined ? `${baht(it.cost_price, 2)} ฿/แพ็ค` : 'ยังไม่ได้ตั้ง';
   openModal('รับของเข้า · ' + it.item_name, `
-    <p class="small muted">คงเหลือตอนนี้: <b>${it.stock_qty === null ? 'ยังไม่นับ (จะเริ่มนับจากจำนวนนี้)' : fmtQty(it.stock_qty) + ' แพ็ค'}</b></p>
-    <label class="field"><span>จำนวนที่รับเข้า (แพ็ค)</span><input class="input" name="qty" type="number" inputmode="decimal" min="0.01" step="any" required></label>
+    <p class="small muted">คงเหลือตอนนี้: <b>${it.stock_qty === null ? 'ยังไม่นับ (จะเริ่มนับจากจำนวนนี้)' : fmtQty(it.stock_qty) + ' แพ็ค'}</b> · ต้นทุนในระบบ: <b>${curCost}</b></p>
+    <div class="field-row">
+      <label class="field"><span>จำนวนที่รับเข้า (แพ็ค)</span><input class="input" name="qty" type="number" inputmode="decimal" min="0.01" step="any" required data-recalc></label>
+      <label class="field"><span>ราคาที่จ่ายทั้งหมด (บาท)</span><input class="input" name="total_price" type="number" inputmode="decimal" min="0" step="any" placeholder="ไม่บังคับ" data-recalc></label>
+    </div>
+    <div class="unit-cost" id="unit-cost-preview">ใส่จำนวนและราคา เพื่อดูต้นทุนต่อแพ็ค</div>
+    <label class="check"><input type="checkbox" name="set_cost" data-recalc> ใช้เป็นต้นทุนใหม่ของสินค้านี้</label>
+    <p class="small muted" id="set-cost-note" hidden>ต้นทุนใช้คำนวณกำไร มูลค่าของเสียหาย และ<b>ค่าคอมมิชชั่นคนส่ง</b>${packs.length ? ` · จะปรับ ${packs.map(p => `${esc(p.item_name)} (×${fmtQty(p.stock_per_unit)})`).join(', ')} ให้ด้วย` : ''}</p>
     <label class="field"><span>หมายเหตุ (เช่น ซื้อจากร้านไหน)</span><input class="input" name="note" type="text"></label>`,
-  f => ownerAction('receiveStock', { item_id: itemId, qty: Number(f.qty), note: f.note }, 'รับของเข้าแล้ว'));
+  f => {
+    if (f.set_cost && f.total_price === '') { toast('ใส่ราคาก่อน ถึงจะใช้เป็นต้นทุนใหม่ได้'); return Promise.reject(new Error('no price')); }
+    return ownerAction('receiveStock', {
+      item_id: itemId, qty: Number(f.qty), note: f.note,
+      total_price: f.total_price === '' ? '' : Number(f.total_price), set_cost: !!f.set_cost,
+    }, f.set_cost ? 'รับของเข้าและอัปเดตต้นทุนแล้ว' : 'รับของเข้าแล้ว');
+  });
+  recalcUnitCost();
+}
+
+/** Live "ราคา / จำนวน" preview inside the receive form. */
+function recalcUnitCost() {
+  const form = document.getElementById('modal-form');
+  const out = document.getElementById('unit-cost-preview');
+  if (!out) return;
+  const qty = Number(form.elements.qty && form.elements.qty.value);
+  const priceRaw = form.elements.total_price ? form.elements.total_price.value : '';
+  const price = Number(priceRaw);
+  const setCost = form.elements.set_cost && form.elements.set_cost.checked;
+  document.getElementById('set-cost-note').hidden = !setCost;
+  if (qty > 0 && priceRaw !== '' && price >= 0) {
+    out.innerHTML = `ต้นทุนต่อแพ็ค <b class="num">${baht(price / qty, 2)} ฿</b> <span class="muted">(${baht(price, 2)} ÷ ${fmtQty(qty)})</span>`;
+    out.classList.add('ready');
+  } else {
+    out.textContent = 'ใส่จำนวนและราคา เพื่อดูต้นทุนต่อแพ็ค';
+    out.classList.remove('ready');
+  }
 }
 
 function formCount(itemId) {
@@ -986,6 +1068,7 @@ function bindEvents() {
       if (confirm(`ส่งคำสั่ง "${label}" ไปที่คอมที่ร้าน?`)) ownerAction('lineJsCommand', { cmd: id, payload: {} }, 'ส่งคำสั่งแล้ว — คอมจะรับภายใน ~2 นาที').catch(() => {});
     }
     else if (act === 'lj-config') formLineJsConfig();
+    else if (act === 'lj-toggle') toggleAutoPost().catch(() => {});
     else if (act === 'lj-text') formLineJsText();
     else if (act === 'force-refresh') load({ fresh: true });
     else if (act === 'reset-courier') {
@@ -1007,7 +1090,11 @@ function bindEvents() {
   document.getElementById('modal').addEventListener('click', e => {
     if (e.target.id === 'modal' || e.target.closest('[data-act="modal-close"]')) closeModal();
   });
+  document.getElementById('modal-form').addEventListener('input', e => {
+    if (e.target.hasAttribute('data-recalc')) recalcUnitCost();
+  });
   document.getElementById('modal-form').addEventListener('change', e => {
+    if (e.target.hasAttribute('data-recalc')) recalcUnitCost();
     if (e.target.dataset.actChange === 'damage-store') {
       document.getElementById('damage-item').innerHTML = itemOptions(e.target.value, '');
     }

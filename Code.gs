@@ -560,7 +560,7 @@ const SHEET_DAILY = 'DailyStats';
 const SHEET_ERRORS = 'ErrorLog';
 const SHEET_LINEJS_CMDS = 'LineJsCommands';
 
-const MOVES_HEADERS = ['timestamp', 'store_id', 'item_id', 'item_name', 'change', 'balance_after', 'type', 'ref', 'user_name', 'note'];
+const MOVES_HEADERS = ['timestamp', 'store_id', 'item_id', 'item_name', 'change', 'balance_after', 'type', 'ref', 'user_name', 'note', 'total_price', 'unit_cost'];
 const DAMAGED_HEADERS = ['damage_id', 'timestamp', 'store_id', 'item_id', 'item_name', 'qty', 'reason', 'note', 'cost_loss', 'stock_deducted', 'stock_item_id', 'user_name', 'status'];
 const HOURS_HEADERS = ['store_id', 'day', 'open_time', 'close_time', 'closed'];
 const HOLIDAYS_HEADERS = ['date', 'store_id', 'note'];
@@ -749,6 +749,10 @@ function getSettingString_(ss, key, defaultValue) {
   const row = sheetToObjects_(sh).find(r => String(r.setting_key || '').trim() === key);
   if (!row || row.setting_value === '' || row.setting_value === null) return defaultValue;
   return String(row.setting_value).trim();
+}
+
+function safeJson_(v) {
+  try { return JSON.parse(v || 'null'); } catch (e) { return null; }
 }
 
 function headersOf_(sh) {
@@ -1560,8 +1564,11 @@ function buildDashboard_(ss) {
 
   const moves = readTail_(ss.getSheetByName(SHEET_MOVES), 60).reverse().map(r => ({
     timestamp: formatTimestamp_(r.timestamp), store_id: String(r.store_id), item_id: String(r.item_id),
-    item_name: r.item_name, change: Number(r.change || 0), balance_after: Number(r.balance_after || 0),
+    item_name: r.item_name, change: Number(r.change || 0),
+    balance_after: r.balance_after === '' || r.balance_after === undefined ? '' : Number(r.balance_after),
     type: r.type, ref: String(r.ref || ''), user_name: r.user_name, note: r.note,
+    total_price: r.total_price === '' || r.total_price === undefined ? null : Number(r.total_price),
+    unit_cost: r.unit_cost === '' || r.unit_cost === undefined ? null : Number(r.unit_cost),
   }));
 
   const damaged = readTail_(ss.getSheetByName(SHEET_DAMAGED), 300).reverse().map(r => ({
@@ -1573,6 +1580,8 @@ function buildDashboard_(ss) {
   const cmds = readTail_(ss.getSheetByName(SHEET_LINEJS_CMDS), 15).reverse().map(r => ({
     cmd_id: String(r.cmd_id), created_at: String(r.created_at), cmd: r.cmd, status: r.status,
     result: r.result, done_at: String(r.done_at || ''), user_name: r.user_name,
+    // set_config payload lets the dashboard's on/off switch show what is still on its way
+    payload: r.cmd === 'set_config' ? safeJson_(r.payload_json) : null,
   }));
 
   const errors = readTail_(ss.getSheetByName(SHEET_ERRORS), 15).reverse().map(r => ({
@@ -1637,6 +1646,11 @@ function requireOwner_(ss, clientId) {
 }
 
 /** ================== OWNER ACTIONS ================== */
+/** Receiving goods. Optional total_price (what was paid for the whole delivery)
+ *  gives unit_cost = total_price / packs, which is always written to StockMoves.
+ *  Only when the owner ticks set_cost does it also become the item's cost_price
+ *  (and cost_price of every "x3" pack drawing from it = unit_cost × packs per set),
+ *  because cost_price drives profit, damage value AND the courier commission. */
 function receiveStock_(ss, body, user) {
   return withLock_(() => {
     const inv = readInventory_(ss);
@@ -1644,15 +1658,43 @@ function receiveStock_(ss, body, user) {
     if (!item) return { ok: false, error: 'ไม่พบสินค้า' };
     const qty = Number(body.qty);
     if (!(qty > 0)) return { ok: false, error: 'จำนวนต้องมากกว่า 0' };
+    const hasPrice = body.total_price !== '' && body.total_price !== null && body.total_price !== undefined;
+    const totalPrice = hasPrice ? Number(body.total_price) : null;
+    if (hasPrice && !(totalPrice >= 0)) return { ok: false, error: 'ราคาไม่ถูกต้อง' };
+    if (body.set_cost && !hasPrice) return { ok: false, error: 'ต้องใส่ราคาก่อนถึงจะใช้เป็นต้นทุนใหม่ได้' };
+
     const key = stockKey_(inv, item);
     const s = inv.byId[key];
     const add = qty * perUnit_(item);
+    const unitCost = hasPrice ? Math.round((totalPrice / add) * 10000) / 10000 : null;
     const before = isTracked_(s) ? Number(s.stock_qty) : 0;
     const after = round2_(before + add);
     setStockCell_(inv, key, after);
-    appendMoves_(ss, [{ timestamp: nowIso_(), store_id: s.store_id, item_id: key, item_name: s.item_name, change: add, balance_after: after, type: 'รับของเข้า', ref: '', user_name: user.name, note: String(body.note || '') }]);
+
+    const movesSh = ensureTextSheet_(ss, SHEET_MOVES, MOVES_HEADERS, ['timestamp', 'store_id', 'item_id', 'type', 'ref']);
+    if (hasPrice) { addColumnIfMissing_(movesSh, 'total_price'); addColumnIfMissing_(movesSh, 'unit_cost'); }
+    appendObjects_(movesSh, [{
+      timestamp: nowIso_(), store_id: s.store_id, item_id: key, item_name: s.item_name, change: add,
+      balance_after: after, type: 'รับของเข้า', ref: '', user_name: user.name, note: String(body.note || ''),
+      total_price: hasPrice ? totalPrice : '', unit_cost: hasPrice ? unitCost : '',
+    }]);
+
+    const costUpdated = [];
+    if (body.set_cost) {
+      const c = inv.col('cost_price');
+      if (c === -1) throw new Error('ไม่พบคอลัมน์ cost_price ในชีต Inventory');
+      inv.sh.getRange(s._row, c + 1).setValue(unitCost);
+      costUpdated.push({ item_id: key, item_name: s.item_name, cost_price: unitCost });
+      inv.rows.forEach(r => {
+        if (String(r.stock_item_id || '').trim() !== key || String(r.item_id) === key) return;
+        const packCost = Math.round(unitCost * perUnit_(r) * 10000) / 10000;
+        inv.sh.getRange(r._row, c + 1).setValue(packCost);
+        costUpdated.push({ item_id: String(r.item_id), item_name: r.item_name, cost_price: packCost });
+      });
+      CacheService.getScriptCache().remove('earnings'); // commission depends on cost_price
+    }
     invalidateDashboard_();
-    return { ok: true, item_id: key, stock_qty: after };
+    return { ok: true, item_id: key, stock_qty: after, unit_cost: unitCost, cost_updated: costUpdated };
   });
 }
 
