@@ -52,7 +52,7 @@
 //   - while testing: the ID of a COPY of POS_MultiStore_Database
 //     (File > Make a copy, then take the ID from the copy's URL)
 //   - when switching over for real: the real one, 1S2AXBIOSbLNGOUU3kD23H6j-ZP0ttsou8kDkSOkuFcA
-const SS_ID = '1P8lDV4QSLzC0RiqyrnO4CjpgYZDMCO9GUB640zeOMrw'; // TEST COPY: POS_MultiStore_Database (ทดสอบ v2)
+const SS_ID = '1S2AXBIOSbLNGOUU3kD23H6j-ZP0ttsou8kDkSOkuFcA'; // REAL: POS_MultiStore_Database (switched from the test copy 2026-11-14)
 
 const SHEET_STORES = 'Stores';
 const SHEET_USERS = 'Users';
