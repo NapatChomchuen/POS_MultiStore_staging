@@ -1167,3 +1167,20 @@ function init() {
 }
 
 document.addEventListener('DOMContentLoaded', init);
+
+/* ---------------- auto-update (same as app.js) ----------------
+ * dashboard.html is inside the service worker's scope, so its files come from
+ * the cache. When a newer sw.js installs it takes control and fires
+ * controllerchange; reloading once then shows the new dashboard straight away
+ * instead of on the visit after next. */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').then(reg => reg.update()).catch(err => console.warn('SW register failed', err));
+  });
+  let swRefreshedOnce = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swRefreshedOnce) return;
+    swRefreshedOnce = true;
+    window.location.reload();
+  });
+}
