@@ -176,7 +176,7 @@ async function load({ fresh = false } = {}) {
       state.data = null;
       try { localStorage.removeItem(LOCAL_KEY); } catch (e) { /* ignore */ }
       renderMessage('🔒', 'หน้านี้สำหรับเจ้าของร้านเท่านั้น',
-        `ให้เจ้าของร้านเปิดชีต Users แล้วพิมพ์ <b>Owner</b> ในช่อง permission ของแถวที่มี client_id นี้:<br><code>${esc(state.clientId)}</code>`);
+        `ให้เจ้าของร้านเปิดชีต Users แล้วพิมพ์ <b>Owner</b> (หรือ Admin) ในช่อง permission ของแถวที่มี client_id นี้:<br><code>${esc(state.clientId)}</code>`);
       return;
     }
     if (!res.ok) throw new Error(res.error || 'โหลดไม่สำเร็จ');

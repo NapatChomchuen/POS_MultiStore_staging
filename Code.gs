@@ -1449,8 +1449,10 @@ function findUser_(ss, clientId) {
   return null;
 }
 
+// "Admin" is what v1 used for the owner's own phone, so both count.
 function isOwner_(user) {
-  return !!user && String(user.permission || '').trim().toLowerCase() === 'owner';
+  const p = String((user && user.permission) || '').trim().toLowerCase();
+  return p === 'owner' || p === 'admin';
 }
 
 /** New users are always Staff — the permission sent by the phone is ignored
@@ -1627,7 +1629,7 @@ function getDashboard_(ss, fresh) {
 function requireOwner_(ss, clientId) {
   const user = findUser_(ss, clientId);
   if (!isOwner_(user)) {
-    const err = new Error('หน้านี้สำหรับเจ้าของร้าน (Owner) เท่านั้น');
+    const err = new Error('หน้านี้สำหรับเจ้าของร้าน (Owner / Admin) เท่านั้น');
     err.notOwner = true;
     throw err;
   }

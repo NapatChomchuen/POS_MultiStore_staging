@@ -265,7 +265,8 @@ function renderProfile() {
   avatarEl.style.backgroundImage = state.user.avatar_url ? `url("${state.user.avatar_url}")` : '';
   // Owner accounts get a shortcut to the dashboard. Staff never see it, and the
   // backend refuses dashboard requests from anyone who isn't Owner anyway.
-  const isOwner = String(state.user.permission || '').trim().toLowerCase() === 'owner';
+  const perm = String(state.user.permission || '').trim().toLowerCase();
+  const isOwner = perm === 'owner' || perm === 'admin'; // same rule as isOwner_ in Code.gs
   document.getElementById('btn-dashboard').hidden = !isOwner;
 }
 
