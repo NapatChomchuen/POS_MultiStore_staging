@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Dashboard ร้าน</title>
+<meta name="theme-color" content="#8B7FD6">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+
+<header class="dash-header">
+  <a class="icon-btn" href="index.html" title="กลับไปหน้าบันทึกออเดอร์" aria-label="กลับ">←</a>
+  <div class="dash-title">
+    <h1>Dashboard ร้าน</h1>
+    <div class="dash-updated" id="dash-updated">กำลังโหลด...</div>
+  </div>
+  <button class="icon-btn" id="btn-refresh" title="โหลดข้อมูลล่าสุด" aria-label="โหลดใหม่">⟳</button>
+</header>
+
+<nav class="tabs" id="tabs" role="tablist">
+  <button class="tab active" data-tab="overview" role="tab">📊 ภาพรวม</button>
+  <button class="tab" data-tab="stock" role="tab">📦 สต็อก</button>
+  <button class="tab" data-tab="damage" role="tab">💥 ของเสียหาย</button>
+  <button class="tab" data-tab="hours" role="tab">🕗 เวลาเปิด-ปิด</button>
+  <button class="tab" data-tab="linejs" role="tab">📣 LineJs</button>
+  <button class="tab" data-tab="system" role="tab">🛠 ระบบ</button>
+</nav>
+
+<main id="main" class="main">
+  <div class="empty-state">กำลังโหลดข้อมูล...</div>
+</main>
+
+<!-- one modal, filled by dashboard.js for each form -->
+<div class="modal-overlay" id="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true">
+    <div class="modal-title" id="modal-title"></div>
+    <form id="modal-form" autocomplete="off"></form>
+  </div>
+</div>
+
+<div class="chart-tip" id="chart-tip" hidden></div>
+<div class="toast" id="toast"></div>
+
+<script src="config.js"></script>
+<script src="dashboard.js"></script>
+</body>
+</html>

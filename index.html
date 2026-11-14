@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>POS Multi-Store v2</title>
+
+<!-- PWA: installable, opens in standalone (app-like) mode -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#8B7FD6">
+<meta name="background-color" content="#ffffff">
+
+<!-- iOS "Add to Home Screen" support -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="POS v2">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ================= PAGE A: PROFILE + STORE PICKER ================= -->
+<section id="page-login" class="page active">
+  <div class="profile-card">
+    <div class="avatar" id="profile-avatar" title="แตะเพื่อเปลี่ยนรูปโปรไฟล์">
+      <span class="avatar-edit-badge">📷</span>
+    </div>
+    <input id="input-avatar-existing" type="file" accept="image/*" hidden>
+    <div class="profile-info">
+      <div><span class="label">User ID :</span></div>
+      <div><span class="label">Name :</span> <span id="profile-name">-</span></div>
+      <div><span class="label">Permission :</span> <span id="profile-permission">-</span></div>
+    </div>
+  </div>
+
+  <!-- Courier commission summary — shop_a orders only, hidden if there's nothing to show yet -->
+  <div class="courier-earnings" id="courier-earnings" hidden>
+    <div class="courier-earnings-title">รายได้คนส่งที่ยังไม่จ่าย (ผู้ชายขายน้ำ)</div>
+    <div class="courier-earnings-lines" id="courier-earnings-lines"></div>
+  </div>
+
+  <button id="btn-dashboard" class="btn-dashboard" hidden>📊 Dashboard ร้าน</button>
+
+  <div class="divider"></div>
+
+  <div class="store-grid" id="store-grid">
+    <!-- store tiles injected by app.js -->
+  </div>
+
+  <div class="footer-credit">
+    Credits : Open Source UI Web app<br>Napat
+  </div>
+</section>
+
+<!-- ================= PAGE B: ORDER ENTRY ================= -->
+<section id="page-order" class="page">
+  <header class="order-header">
+    <button id="btn-back" class="btn-back">←</button>
+    <div class="order-store-name" id="order-store-name">ร้านค้า</div>
+    <button id="btn-history" class="btn-history" title="ประวัติออเดอร์">🧾 ประวัติ</button>
+    <div class="order-user-name" id="order-user-name"></div>
+  </header>
+
+  <div class="product-grid" id="product-grid">
+    <!-- product tiles injected by app.js -->
+  </div>
+
+  <div class="summary-panel">
+    <div class="summary-title">สรุปรายการสินค้า</div>
+    <div id="summary-lines" class="summary-lines">
+      <div class="summary-empty">ยังไม่ได้เลือกสินค้า</div>
+    </div>
+    <div id="stock-warning" class="stock-warning" hidden></div>
+    <div class="summary-total">
+      รวม <span id="summary-total">0</span> บาท
+    </div>
+  </div>
+
+  <button id="btn-save-order" class="btn-save">บันทึกส่งออเดอร์</button>
+</section>
+
+<!-- ================= PAGE C: ORDER HISTORY ================= -->
+<section id="page-history" class="page">
+  <header class="order-header">
+    <button id="btn-history-back" class="btn-back">←</button>
+    <div class="order-store-name" id="history-store-name">ประวัติออเดอร์</div>
+    <button id="btn-history-refresh" class="btn-history" title="โหลดใหม่">⟳</button>
+  </header>
+
+  <div class="history-toggle">
+    <button class="history-tab active" data-scope="all">ทั้งหมด</button>
+    <button class="history-tab" data-scope="mine">ของฉัน</button>
+  </div>
+
+  <div class="history-stats" id="history-stats"></div>
+
+  <div class="history-list" id="history-list">
+    <div class="history-empty">กำลังโหลด...</div>
+  </div>
+</section>
+
+<!-- ================= MODAL: SAVE RESULT ================= -->
+<div id="modal-result" class="modal-overlay">
+  <div class="modal-box">
+    <div class="result-icon" id="result-icon">✓</div>
+    <div class="modal-title" id="result-title">บันทึกออเดอร์สำเร็จ</div>
+    <div class="modal-sub" id="result-sub"></div>
+    <div class="result-detail" id="result-detail"></div>
+    <button id="btn-result-history" class="btn-outline">ดูประวัติออเดอร์</button>
+    <button id="btn-result-retry" class="btn-save" hidden>ลองบันทึกอีกครั้ง</button>
+    <button id="btn-result-close" class="btn-cancel">ปิด</button>
+  </div>
+</div>
+
+<!-- ================= MODAL: CHECKOUT (customer + courier) ================= -->
+<div id="modal-courier" class="modal-overlay">
+  <div class="modal-box">
+    <div class="modal-title">ยืนยันบันทึกออเดอร์</div>
+    <div id="closed-banner" class="closed-banner" hidden></div>
+
+    <!-- Customer section: required name, auto-fill if found, optional new-customer fields -->
+    <div class="checkout-section">
+      <div class="checkout-label">ลูกค้า <span class="required-star">*</span></div>
+      <input id="customer-search" class="text-input" type="text" placeholder="พิมพ์ชื่อหรือเบอร์โทรลูกค้า" autocomplete="off">
+      <div id="customer-suggestions" class="customer-suggestions" hidden></div>
+
+      <!-- shown once an existing customer from the list is picked -->
+      <div id="customer-picked-card" class="customer-card" hidden>
+        <div class="customer-card-row">
+          <b id="customer-picked-name"></b>
+          <button type="button" id="btn-customer-clear" class="link-btn">เปลี่ยน</button>
+        </div>
+        <div class="customer-card-row muted" id="customer-picked-phone"></div>
+        <div class="customer-card-row muted" id="customer-picked-address"></div>
+        <div class="customer-card-row muted" id="customer-picked-note"></div>
+      </div>
+
+      <!-- shown when the typed name doesn't match anyone in the Customers sheet -->
+      <div id="customer-new-hint" class="customer-new-hint" hidden>
+        <div class="muted customer-new-hint-text">ไม่พบลูกค้านี้ในระบบ (ถือเป็นลูกค้าหน้าร้านได้ ไม่บังคับกรอกเพิ่ม)</div>
+        <button type="button" id="btn-toggle-newcustomer" class="link-btn">+ เพิ่มที่อยู่ / เบอร์โทร / หมายเหตุ</button>
+        <div id="customer-new-fields" class="customer-new-fields" hidden>
+          <input id="customer-new-phone" class="text-input" type="tel" placeholder="เบอร์โทร" inputmode="numeric">
+          <textarea id="customer-new-address" class="text-input textarea-input" placeholder="ที่อยู่จัดส่ง" rows="2"></textarea>
+          <textarea id="customer-new-note" class="text-input textarea-input" placeholder="หมายเหตุ" rows="2"></textarea>
+          <label class="checkbox-row"><input id="customer-new-save" type="checkbox" checked> บันทึกลูกค้านี้ไว้ใช้ครั้งหน้า</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="checkout-divider"></div>
+
+    <div class="checkout-label">เลือกผู้จัดส่ง</div>
+    <div id="courier-options" class="courier-options"></div>
+    <button id="btn-cancel-courier" class="btn-cancel">ยกเลิก</button>
+  </div>
+</div>
+
+<!-- ================= MODAL: NEW USER NAME ================= -->
+<div id="modal-newuser" class="modal-overlay">
+  <div class="modal-box">
+    <div class="modal-title">ยินดีต้อนรับ</div>
+    <div class="modal-sub">กรอกชื่อของคุณเพื่อเริ่มใช้งาน</div>
+
+    <div class="avatar-picker" id="avatar-picker-new">
+      <div class="avatar" id="new-avatar-preview">
+        <span class="avatar-edit-badge">📷</span>
+      </div>
+      <div class="avatar-picker-hint">แตะเพื่อเลือกรูปโปรไฟล์ (ไม่บังคับ)</div>
+    </div>
+    <input id="input-avatar-new" type="file" accept="image/*" hidden>
+
+    <input id="input-username" class="text-input" type="text" placeholder="ชื่อของคุณ">
+    <button id="btn-confirm-name" class="btn-save">เริ่มใช้งาน</button>
+  </div>
+</div>
+
+<!-- ================= TOAST ================= -->
+<div id="toast" class="toast"></div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
