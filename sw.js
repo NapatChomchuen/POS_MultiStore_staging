@@ -11,7 +11,7 @@
 //
 // Bump it as well after running tools/optimize-images.py, since the product
 // photos below are part of the cached shell now.
-const CACHE_NAME = 'pos-v2-6'; // v2: dashboard, stock, store hours. Bump on every change (pos-v2-2, ...)
+const CACHE_NAME = 'pos-v2-7'; // v2: dashboard, stock, store hours. Bump on every change (pos-v2-2, ...)
 
 // Files the app cannot work without — if any of these fail to cache, this
 // version of the service worker is broken and must not install.
@@ -45,6 +45,7 @@ const IMAGE_SHELL = [
   './images/opt/products/Ammarit 300ml.jpg',
   './images/opt/products/Ammarit 600ml.jpg',
   './images/opt/products/Ammarit 1500ml.jpg',
+  './images/opt/products/All Spring 600ml.jpg',
   './images/opt/products/Crystal 600ml.jpg',
   './images/opt/products/Crystal 1500ml.jpg',
   './images/opt/products/Singha 600ml.jpg',
