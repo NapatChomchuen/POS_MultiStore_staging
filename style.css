@@ -791,3 +791,5 @@ html, body {
 .photo-view-wrap img:not([src]) { display: none; }
 
 #earning-sub:empty { display: none; }
+.earning-total { display: flex; justify-content: space-between; gap: 8px; border-top: 2px solid var(--border); padding: 10px 0 2px; font-size: 15px; font-weight: 700; }
+.earning-total b { color: var(--green-dark); }

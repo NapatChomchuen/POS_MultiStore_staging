@@ -1676,6 +1676,14 @@ async function showEarningDetail(courier) {
             ${l.skipped ? `<span class="muted">${SKIP_LABEL[l.skipped] || 'ไม่นับ'}</span>` : ''}
           </div>`).join('')}
       </div>`).join('') || '<div class="history-empty">ไม่มีออเดอร์ค้างจ่าย</div>';
+    if (res.orders.length) {
+      const total = res.total != null ? res.total : res.orders.reduce((s, o) => s + (o.commission || 0), 0);
+      document.getElementById('earning-body').insertAdjacentHTML('beforeend', `
+        <div class="earning-total">
+          <span>รวม ${res.orders.length} ออเดอร์</span>
+          <b>${fmtBaht(total)}</b>
+        </div>`);
+    }
   } catch (err) {
     document.getElementById('earning-sub').textContent = 'โหลดไม่สำเร็จ: ' + (err.message || err);
   }
