@@ -268,6 +268,7 @@ function renderProfile() {
   const perm = String(state.user.permission || '').trim().toLowerCase();
   const isOwner = perm === 'owner' || perm === 'admin'; // same rule as isOwner_ in Code.gs
   document.getElementById('btn-dashboard').hidden = !isOwner;
+  updateDrawer();
 }
 
 function openNewUserModal() {
@@ -401,6 +402,8 @@ function renderStoreGrid() {
 /* ---------------- Order entry (Page B) ---------------- */
 async function openStore(store) {
   state.currentStore = store;
+  state.damageCart = {}; // a damage report belongs to one store
+  updateDrawer();
   state.cart = {};
   document.getElementById('order-store-name').textContent = store.name;
   document.getElementById('order-user-name').textContent = state.user ? state.user.name : '';
@@ -1207,6 +1210,411 @@ function bindEvents() {
     const fields = document.getElementById('customer-new-fields');
     fields.hidden = !fields.hidden;
   });
+
+  bindDrawerAndDamage();
+}
+
+
+/* ================================================================
+ *  SIDE DRAWER MENU
+ *  One menu reachable from every page (☰). The old buttons (←, 🧾,
+ *  📊) stay where they were, so nobody has to relearn anything.
+ * ================================================================ */
+function isOwnerUser() {
+  const perm = String((state.user && state.user.permission) || '').trim().toLowerCase();
+  return perm === 'owner' || perm === 'admin'; // same rule as isOwner_ in Code.gs
+}
+
+function updateDrawer() {
+  const nameEl = document.getElementById('drawer-name');
+  if (!nameEl) return;
+  nameEl.textContent = state.user ? state.user.name : '-';
+  document.getElementById('drawer-store').textContent = state.currentStore ? '🏪 ' + state.currentStore.name : 'ยังไม่ได้เลือกร้าน';
+  const av = document.getElementById('drawer-avatar');
+  av.style.backgroundImage = state.user && state.user.avatar_url ? `url("${state.user.avatar_url}")` : '';
+  document.querySelectorAll('[data-owner-only]').forEach(el => (el.hidden = !isOwnerUser()));
+  const current = (document.querySelector('.page.active') || {}).id;
+  const pageOf = { stores: 'page-login', order: 'page-order', history: 'page-history', damage: 'page-damage', 'damage-report': 'page-damage-report' };
+  document.querySelectorAll('.drawer-nav [data-nav]').forEach(b => b.classList.toggle('current', pageOf[b.dataset.nav] === current));
+}
+
+function openDrawer() {
+  updateDrawer();
+  document.getElementById('drawer-overlay').hidden = false;
+  const d = document.getElementById('drawer');
+  d.classList.add('open');
+  d.setAttribute('aria-hidden', 'false');
+}
+
+function closeDrawer() {
+  document.getElementById('drawer-overlay').hidden = true;
+  const d = document.getElementById('drawer');
+  d.classList.remove('open');
+  d.setAttribute('aria-hidden', 'true');
+}
+
+function requireStore() {
+  if (state.currentStore) return true;
+  showToast('เลือกร้านก่อน');
+  showPage('page-login');
+  return false;
+}
+
+function navTo(target) {
+  closeDrawer();
+  if (target === 'stores') { showPage('page-login'); loadCourierEarnings(); return; }
+  if (target === 'dashboard') { window.location.href = 'dashboard.html'; return; }
+  if (!requireStore()) return;
+  if (target === 'order') showPage('page-order');
+  else if (target === 'history') openHistory();
+  else if (target === 'damage') openDamage();
+  else if (target === 'damage-report') openDamageReport();
+  window.scrollTo(0, 0);
+}
+
+/* ================================================================
+ *  REPORT DAMAGED GOODS (staff)
+ *  Picks items in PACKS. "x3" sets are left out on purpose: a broken
+ *  set is reported as its single packs. Nothing touches stock until
+ *  the owner approves the report in the dashboard.
+ * ================================================================ */
+const DAMAGE_REASONS = ['แตก / รั่ว', 'หมดอายุ', 'บุบ / ฉลากเสีย', 'หาย', 'อื่นๆ'];
+state.damageCart = {};     // item_id -> qty
+state.damageReason = '';
+state.damagePhoto = null;  // { base64, mime, dataUrl }
+state.lastDamageSubmit = null;
+state.damageReports = [];
+state.damageScope = 'all';
+state.damagePhotoCache = {}; // report_id -> data URI
+
+function damageItems() {
+  const byId = {};
+  state.inventory.forEach(i => (byId[String(i.item_id)] = i));
+  return state.inventory.filter(i => {
+    const link = String(i.stock_item_id || '').trim();
+    return !(link && link !== String(i.item_id) && byId[link]); // hide "x3" sets
+  });
+}
+
+function openDamage() {
+  document.getElementById('damage-store-name').textContent = 'แจ้งเสียหาย · ' + state.currentStore.name;
+  showPage('page-damage');
+  renderDamageGrid();
+  renderDamageReasons();
+  renderDamageSummary();
+}
+
+function renderDamageGrid() {
+  const grid = document.getElementById('damage-grid');
+  grid.innerHTML = damageItems().map(item => {
+    const qty = state.damageCart[item.item_id] || 0;
+    const boxStyle = item.image_url ? ` style="background-image:url('${optimizedImageUrl(item.image_url)}')"` : '';
+    return `
+      <div class="product-tile">
+        <div class="product-box${qty ? ' selected' : ''}" data-dmg-id="${escapeHtml(item.item_id)}"${boxStyle}>
+          <div class="product-qty-badge">${qty}</div>
+        </div>
+        <div class="product-name">${escapeHtml(item.item_name)}</div>
+        <div class="product-stepper">
+          <button class="stepper-btn" data-dmg-action="dec" data-dmg-id="${escapeHtml(item.item_id)}">−</button>
+          <span class="stepper-qty">${qty}</span>
+          <button class="stepper-btn" data-dmg-action="inc" data-dmg-id="${escapeHtml(item.item_id)}">+</button>
+        </div>
+      </div>`;
+  }).join('') || '<div class="history-empty">ร้านนี้ยังไม่มีสินค้า</div>';
+}
+
+function changeDamageQty(itemId, delta) {
+  const next = Math.max(0, (state.damageCart[itemId] || 0) + delta);
+  if (next) state.damageCart[itemId] = next; else delete state.damageCart[itemId];
+  const tile = document.querySelector(`.product-box[data-dmg-id="${CSS.escape(itemId)}"]`);
+  if (tile) {
+    tile.classList.toggle('selected', next > 0);
+    tile.querySelector('.product-qty-badge').textContent = next;
+    tile.closest('.product-tile').querySelector('.stepper-qty').textContent = next;
+  }
+  renderDamageSummary();
+}
+
+function renderDamageReasons() {
+  document.getElementById('damage-reasons').innerHTML = DAMAGE_REASONS.map(r =>
+    `<button type="button" class="reason-chip${state.damageReason === r ? ' active' : ''}" data-reason="${escapeHtml(r)}">${escapeHtml(r)}</button>`).join('');
+}
+
+function renderDamageSummary() {
+  const el = document.getElementById('damage-summary');
+  const ids = Object.keys(state.damageCart);
+  if (!ids.length) {
+    el.innerHTML = '<div class="summary-empty">ยังไม่ได้เลือกสินค้า</div>';
+    return;
+  }
+  el.innerHTML = ids.map(id => {
+    const it = state.inventory.find(i => String(i.item_id) === id) || { item_name: id };
+    return `<div class="summary-line"><span class="summary-line-name">${escapeHtml(it.item_name)}</span><span class="summary-line-amt">${state.damageCart[id]} แพ็ค</span></div>`;
+  }).join('');
+}
+
+/** Phone photos are several MB; a sheet cell holds ~50,000 characters. Shrink
+ *  until the base64 fits comfortably (still sharp enough to see a crack). */
+async function prepareDamagePhoto(file) {
+  const steps = [[720, 0.6], [560, 0.55], [440, 0.5], [340, 0.45]];
+  let out = null;
+  for (const [dim, q] of steps) {
+    out = await resizeImageFile(file, dim, q);
+    if (out.base64.length < 45000) break;
+  }
+  if (!out || out.base64.length >= 45000) throw new Error('รูปใหญ่เกินไป');
+  out.dataUrl = `data:${out.mime};base64,${out.base64}`;
+  return out;
+}
+
+async function handleDamagePhoto(file) {
+  if (!file) return;
+  try {
+    state.damagePhoto = await prepareDamagePhoto(file);
+    document.getElementById('damage-photo-img').src = state.damagePhoto.dataUrl;
+    document.getElementById('damage-photo-preview').hidden = false;
+    document.getElementById('btn-damage-photo').textContent = '📷 เปลี่ยนรูป';
+  } catch (err) {
+    showToast('ใช้รูปนี้ไม่ได้ ลองถ่ายใหม่');
+  }
+}
+
+function clearDamagePhoto() {
+  state.damagePhoto = null;
+  document.getElementById('input-damage-photo').value = '';
+  document.getElementById('damage-photo-preview').hidden = true;
+  document.getElementById('btn-damage-photo').textContent = '📷 ถ่ายรูป / เลือกรูป';
+}
+
+function resetDamageForm() {
+  state.damageCart = {};
+  state.damageReason = '';
+  document.getElementById('damage-note').value = '';
+  clearDamagePhoto();
+  renderDamageGrid();
+  renderDamageReasons();
+  renderDamageSummary();
+}
+
+async function submitDamage(retryPayload) {
+  let payload = retryPayload;
+  if (!payload) {
+    const items = Object.keys(state.damageCart).map(id => ({ item_id: id, qty: state.damageCart[id] }));
+    if (!items.length) { showToast('เลือกสินค้าที่เสียหายก่อน'); return; }
+    if (!state.damageReason) { showToast('เลือกสาเหตุก่อน'); return; }
+    payload = {
+      store_id: state.currentStore.store_id,
+      client_id: state.clientId,
+      items,
+      reason: state.damageReason,
+      note: document.getElementById('damage-note').value.trim(),
+      client_uid: newClientUid(), // retry with the same uid can never save twice
+    };
+    if (state.damagePhoto) {
+      payload.photo_base64 = state.damagePhoto.base64;
+      payload.photo_mime = state.damagePhoto.mime;
+    }
+  }
+  state.lastDamageSubmit = payload;
+
+  const btn = document.getElementById('btn-damage-submit');
+  btn.disabled = true;
+  btn.textContent = 'กำลังส่ง...';
+  try {
+    const res = await apiPost('reportDamage', payload, { timeoutMs: 40000, retries: 2 });
+    if (!res.ok) throw new Error(res.error || 'ส่งไม่สำเร็จ');
+    state.lastDamageSubmit = null;
+    resetDamageForm();
+    showDamageResult(true, res, payload);
+  } catch (err) {
+    showDamageResult(false, { error: err.message || String(err) }, payload);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'ส่งรายงานสินค้าเสียหาย';
+  }
+}
+
+function showDamageResult(ok, res, payload) {
+  const icon = document.getElementById('damage-result-icon');
+  icon.textContent = ok ? '✓' : '✕';
+  icon.className = 'result-icon ' + (ok ? 'ok' : 'fail');
+  document.getElementById('damage-result-title').textContent = ok ? (res.duplicate ? 'รายงานนี้ส่งไปแล้ว' : 'ส่งรายงานแล้ว') : 'ส่งไม่สำเร็จ';
+  document.getElementById('damage-result-sub').textContent = ok
+    ? 'รอเจ้าของร้านตรวจและยืนยัน (ยังไม่ตัดสต็อก)'
+    : 'ข้อมูลที่กรอกยังอยู่ครบ กดลองอีกครั้งได้เลย ไม่ส่งซ้ำ';
+  const lines = (payload.items || []).map(it => {
+    const inv = state.inventory.find(i => String(i.item_id) === String(it.item_id)) || { item_name: it.item_id };
+    return `<div class="result-line"><span>${escapeHtml(inv.item_name)}</span><b>${it.qty} แพ็ค</b></div>`;
+  }).join('');
+  document.getElementById('damage-result-detail').innerHTML = ok
+    ? `${lines}<div class="result-line"><span>สาเหตุ</span><b>${escapeHtml(payload.reason)}</b></div>${payload.photo_base64 ? '<div class="result-line"><span>รูป</span><b>แนบแล้ว</b></div>' : ''}`
+    : `<div class="result-error">${escapeHtml(String(res.error || 'ไม่ทราบสาเหตุ'))}</div>`;
+  document.getElementById('btn-damage-result-retry').hidden = ok;
+  document.getElementById('modal-damage-result').classList.add('active');
+}
+
+/* ================================================================
+ *  DAMAGED GOODS REPORT (list)
+ * ================================================================ */
+function openDamageReport() {
+  document.getElementById('damage-report-store-name').textContent = 'รายงานเสียหาย · ' + state.currentStore.name;
+  showPage('page-damage-report');
+  loadDamageReports();
+}
+
+async function loadDamageReports() {
+  const list = document.getElementById('damage-list');
+  list.innerHTML = '<div class="history-empty">กำลังโหลด...</div>';
+  document.getElementById('damage-stats').innerHTML = '';
+  try {
+    const res = await apiGet('getDamageReports', { client_id: state.clientId, store_id: state.currentStore.store_id });
+    if (!res.ok) throw new Error(res.error || 'load failed');
+    state.damageReports = res.reports || [];
+    renderDamageReports();
+  } catch (err) {
+    list.innerHTML = '<div class="history-empty">โหลดรายงานไม่สำเร็จ — กด ⟳ อีกครั้ง</div>';
+  }
+}
+
+const DAMAGE_STATUS = {
+  'รอตรวจ': { cls: 'pending', label: '⏳ รอตรวจ' },
+  'บันทึกแล้ว': { cls: 'ok', label: '✓ ยืนยันแล้ว' },
+  'ไม่อนุมัติ': { cls: 'void', label: '✕ ไม่อนุมัติ' },
+  'ยกเลิก': { cls: 'void', label: '✕ ยกเลิก' },
+};
+
+function renderDamageReports() {
+  const listEl = document.getElementById('damage-list');
+  const rows = state.damageReports.filter(r => state.damageScope === 'all' || r.mine);
+  const counted = rows.filter(r => r.status === 'รอตรวจ' || r.status === 'บันทึกแล้ว');
+  const today = bangkokNow().ymd;
+  const sum = list => list.reduce((s, r) => s + Number(r.qty || 0), 0);
+  const pending = rows.filter(r => r.status === 'รอตรวจ').length;
+  document.getElementById('damage-stats').innerHTML = `
+    <div class="history-stat"><span>วันนี้</span><b>${sum(counted.filter(r => r.timestamp.slice(0, 10) === today))} แพ็ค</b></div>
+    <div class="history-stat"><span>30 วัน</span><b>${sum(counted)} แพ็ค</b></div>
+    <div class="history-stat"><span>รอตรวจ</span><b>${pending} รายการ</b></div>`;
+
+  if (!rows.length) {
+    listEl.innerHTML = `<div class="history-empty">${state.damageScope === 'mine' ? 'คุณยังไม่เคยแจ้งในร้านนี้ (30 วัน)' : 'ยังไม่มีรายงานใน 30 วันที่ผ่านมา'}</div>`;
+    return;
+  }
+
+  // one card per report (a report can hold several items)
+  const groups = [];
+  const byKey = {};
+  rows.forEach(r => {
+    const key = r.report_id || r.damage_id;
+    if (!byKey[key]) { byKey[key] = { key, first: r, lines: [] }; groups.push(byKey[key]); }
+    byKey[key].lines.push(r);
+  });
+
+  let html = '';
+  let lastDate = '';
+  groups.forEach(g => {
+    const r = g.first;
+    const date = r.timestamp.slice(0, 10);
+    if (date !== lastDate) {
+      lastDate = date;
+      html += `<div class="history-date">${escapeHtml(date === today ? 'วันนี้ · ' + date : date)}</div>`;
+    }
+    const lines = g.lines.map(l => {
+      const st = DAMAGE_STATUS[l.status] || { cls: 'pending', label: l.status };
+      return `<div class="damage-line"><span>${escapeHtml(l.item_name)} × ${escapeHtml(String(l.qty))}</span><span class="damage-status ${st.cls}">${escapeHtml(st.label)}</span></div>`;
+    }).join('');
+    html += `
+      <div class="history-card damage-card">
+        <div class="history-card-head">
+          <span class="history-time">${escapeHtml(r.timestamp.slice(11, 16))}</span>
+          <span class="damage-reason">${escapeHtml(r.reason || '')}</span>
+          ${g.lines.some(l => l.has_photo) ? `<button class="damage-photo-btn" data-photo="${escapeHtml(r.damage_id)}" data-report="${escapeHtml(g.key)}">📷 รูป</button>` : ''}
+        </div>
+        <div class="history-meta">แจ้งโดย ${escapeHtml(r.user_name || '-')}${r.mine ? ' (คุณ)' : ''}${r.note ? ' · ' + escapeHtml(r.note) : ''}</div>
+        ${lines}
+      </div>`;
+  });
+  listEl.innerHTML = html;
+}
+
+async function showDamagePhoto(damageId, reportKey) {
+  const modal = document.getElementById('modal-photo');
+  const img = document.getElementById('photo-view');
+  const status = document.getElementById('photo-view-status');
+  img.removeAttribute('src');
+  status.textContent = 'กำลังโหลดรูป...';
+  modal.classList.add('active');
+  try {
+    let uri = state.damagePhotoCache[reportKey];
+    if (!uri) {
+      const res = await apiGet('getDamagePhoto', { client_id: state.clientId, damage_id: damageId });
+      if (!res.ok) throw new Error(res.error);
+      uri = state.damagePhotoCache[reportKey] = res.photo;
+    }
+    img.src = uri;
+    status.textContent = '';
+  } catch (err) {
+    status.textContent = 'โหลดรูปไม่สำเร็จ';
+  }
+}
+
+function bindDrawerAndDamage() {
+  document.querySelectorAll('[data-open-drawer]').forEach(b => b.addEventListener('click', openDrawer));
+  document.getElementById('drawer-overlay').addEventListener('click', closeDrawer);
+  document.getElementById('btn-drawer-close').addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+  document.addEventListener('click', e => {
+    const nav = e.target.closest('[data-nav]');
+    if (nav) navTo(nav.dataset.nav);
+  });
+  // swipe the drawer to the left to close it
+  const drawer = document.getElementById('drawer');
+  let startX = null;
+  drawer.addEventListener('touchstart', e => { startX = e.touches[0].clientX; }, { passive: true });
+  drawer.addEventListener('touchmove', e => {
+    if (startX !== null && e.touches[0].clientX - startX < -60) { startX = null; closeDrawer(); }
+  }, { passive: true });
+
+  document.getElementById('damage-grid').addEventListener('click', e => {
+    const step = e.target.closest('[data-dmg-action]');
+    if (step) { changeDamageQty(step.dataset.dmgId, step.dataset.dmgAction === 'inc' ? 1 : -1); return; }
+    const box = e.target.closest('.product-box[data-dmg-id]');
+    if (box) changeDamageQty(box.dataset.dmgId, 1);
+  });
+  document.getElementById('damage-reasons').addEventListener('click', e => {
+    const chip = e.target.closest('[data-reason]');
+    if (!chip) return;
+    state.damageReason = chip.dataset.reason;
+    renderDamageReasons();
+  });
+  document.getElementById('btn-damage-photo').addEventListener('click', () => document.getElementById('input-damage-photo').click());
+  document.getElementById('input-damage-photo').addEventListener('change', e => handleDamagePhoto(e.target.files[0]));
+  document.getElementById('btn-damage-photo-remove').addEventListener('click', clearDamagePhoto);
+  document.getElementById('btn-damage-submit').addEventListener('click', () => submitDamage());
+
+  document.getElementById('btn-damage-result-close').addEventListener('click', () => document.getElementById('modal-damage-result').classList.remove('active'));
+  document.getElementById('btn-damage-result-list').addEventListener('click', () => {
+    document.getElementById('modal-damage-result').classList.remove('active');
+    openDamageReport();
+  });
+  document.getElementById('btn-damage-result-retry').addEventListener('click', () => {
+    document.getElementById('modal-damage-result').classList.remove('active');
+    if (state.lastDamageSubmit) submitDamage(state.lastDamageSubmit);
+  });
+
+  document.getElementById('btn-damage-refresh').addEventListener('click', loadDamageReports);
+  document.getElementById('damage-scope').addEventListener('click', e => {
+    const tab = e.target.closest('.damage-tab');
+    if (!tab) return;
+    state.damageScope = tab.dataset.scope;
+    document.querySelectorAll('.damage-tab').forEach(t => t.classList.toggle('active', t === tab));
+    renderDamageReports();
+  });
+  document.getElementById('damage-list').addEventListener('click', e => {
+    const b = e.target.closest('[data-photo]');
+    if (b) showDamagePhoto(b.dataset.photo, b.dataset.report);
+  });
+  document.getElementById('btn-photo-close').addEventListener('click', () => document.getElementById('modal-photo').classList.remove('active'));
 }
 
 document.addEventListener('DOMContentLoaded', init);

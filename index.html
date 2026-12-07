@@ -23,6 +23,7 @@
 
 <!-- ================= PAGE A: PROFILE + STORE PICKER ================= -->
 <section id="page-login" class="page active">
+  <div class="top-bar"><button class="btn-menu" data-open-drawer aria-label="เปิดเมนู">☰</button><span class="top-bar-title">เลือกร้าน</span></div>
   <div class="profile-card">
     <div class="avatar" id="profile-avatar" title="แตะเพื่อเปลี่ยนรูปโปรไฟล์">
       <span class="avatar-edit-badge">📷</span>
@@ -57,6 +58,7 @@
 <!-- ================= PAGE B: ORDER ENTRY ================= -->
 <section id="page-order" class="page">
   <header class="order-header">
+    <button class="btn-menu" data-open-drawer aria-label="เปิดเมนู">☰</button>
     <button id="btn-back" class="btn-back">←</button>
     <div class="order-store-name" id="order-store-name">ร้านค้า</div>
     <button id="btn-history" class="btn-history" title="ประวัติออเดอร์">🧾 ประวัติ</button>
@@ -84,6 +86,7 @@
 <!-- ================= PAGE C: ORDER HISTORY ================= -->
 <section id="page-history" class="page">
   <header class="order-header">
+    <button class="btn-menu" data-open-drawer aria-label="เปิดเมนู">☰</button>
     <button id="btn-history-back" class="btn-back">←</button>
     <div class="order-store-name" id="history-store-name">ประวัติออเดอร์</div>
     <button id="btn-history-refresh" class="btn-history" title="โหลดใหม่">⟳</button>
@@ -174,6 +177,108 @@
 
     <input id="input-username" class="text-input" type="text" placeholder="ชื่อของคุณ">
     <button id="btn-confirm-name" class="btn-save">เริ่มใช้งาน</button>
+  </div>
+</div>
+
+<!-- ================= PAGE D: REPORT DAMAGED GOODS ================= -->
+<section id="page-damage" class="page">
+  <header class="order-header">
+    <button class="btn-menu" data-open-drawer aria-label="เปิดเมนู">☰</button>
+    <button class="btn-back" data-nav="order" aria-label="กลับไปหน้าบันทึกออเดอร์">←</button>
+    <div class="order-store-name" id="damage-store-name">แจ้งสินค้าเสียหาย</div>
+  </header>
+
+  <p class="page-hint">แตะสินค้าที่เสียหาย แล้วใส่จำนวนเป็น<b>แพ็ค</b> เจ้าของร้านจะตรวจและยืนยันก่อนตัดสต็อก</p>
+
+  <div class="product-grid" id="damage-grid"></div>
+
+  <div class="damage-form">
+    <div class="checkout-label">สาเหตุ <span class="required-star">*</span></div>
+    <div class="reason-chips" id="damage-reasons"></div>
+
+    <div class="checkout-label">หมายเหตุ</div>
+    <textarea id="damage-note" class="text-input textarea-input" rows="2" maxlength="300" placeholder="เช่น ตกจากรถ, ลูกค้าแจ้งว่าขวดรั่ว"></textarea>
+
+    <div class="checkout-label">รูปถ่าย <span class="muted">(ไม่บังคับ)</span></div>
+    <button type="button" id="btn-damage-photo" class="btn-outline">📷 ถ่ายรูป / เลือกรูป</button>
+    <input id="input-damage-photo" type="file" accept="image/*" hidden>
+    <div id="damage-photo-preview" class="damage-photo-preview" hidden>
+      <img id="damage-photo-img" alt="รูปสินค้าเสียหาย">
+      <button type="button" id="btn-damage-photo-remove" class="link-btn">ลบรูป</button>
+    </div>
+  </div>
+
+  <div class="summary-panel">
+    <div class="summary-title">สรุปรายการเสียหาย</div>
+    <div id="damage-summary" class="summary-lines"><div class="summary-empty">ยังไม่ได้เลือกสินค้า</div></div>
+  </div>
+
+  <button id="btn-damage-submit" class="btn-save btn-danger">ส่งรายงานสินค้าเสียหาย</button>
+</section>
+
+<!-- ================= PAGE E: DAMAGED GOODS REPORT ================= -->
+<section id="page-damage-report" class="page">
+  <header class="order-header">
+    <button class="btn-menu" data-open-drawer aria-label="เปิดเมนู">☰</button>
+    <button class="btn-back" data-nav="order" aria-label="กลับไปหน้าบันทึกออเดอร์">←</button>
+    <div class="order-store-name" id="damage-report-store-name">รายงานสินค้าเสียหาย</div>
+    <button id="btn-damage-refresh" class="btn-history" title="โหลดใหม่">⟳</button>
+  </header>
+
+  <div class="history-toggle damage-toggle" id="damage-scope">
+    <button class="damage-tab active" data-scope="all">ทั้งหมด</button>
+    <button class="damage-tab" data-scope="mine">ของฉัน</button>
+  </div>
+
+  <div class="history-stats" id="damage-stats"></div>
+  <div class="history-list" id="damage-list"><div class="history-empty">กำลังโหลด...</div></div>
+
+  <button class="btn-save btn-danger damage-new-btn" data-nav="damage">+ แจ้งสินค้าเสียหาย</button>
+</section>
+
+<!-- ================= SIDE DRAWER MENU ================= -->
+<div id="drawer-overlay" class="drawer-overlay" hidden></div>
+<aside id="drawer" class="drawer" aria-hidden="true" aria-label="เมนู">
+  <div class="drawer-head">
+    <div class="drawer-avatar" id="drawer-avatar"></div>
+    <div class="drawer-who">
+      <b id="drawer-name">-</b>
+      <span id="drawer-store">ยังไม่ได้เลือกร้าน</span>
+    </div>
+    <button type="button" class="drawer-close" id="btn-drawer-close" aria-label="ปิดเมนู">✕</button>
+  </div>
+  <nav class="drawer-nav">
+    <button type="button" data-nav="stores"><span>🏪</span>เลือกร้าน</button>
+    <button type="button" data-nav="order"><span>🛒</span>บันทึกออเดอร์</button>
+    <button type="button" data-nav="history"><span>🧾</span>ประวัติออเดอร์</button>
+    <div class="drawer-sep"></div>
+    <button type="button" data-nav="damage"><span>💥</span>แจ้งสินค้าเสียหาย</button>
+    <button type="button" data-nav="damage-report"><span>📋</span>รายงานสินค้าเสียหาย</button>
+    <div class="drawer-sep" data-owner-only hidden></div>
+    <button type="button" data-nav="dashboard" data-owner-only hidden><span>📊</span>Dashboard ร้าน</button>
+  </nav>
+  <div class="drawer-foot">POS Multi-Store v2</div>
+</aside>
+
+<!-- ================= MODAL: DAMAGE REPORT RESULT ================= -->
+<div id="modal-damage-result" class="modal-overlay">
+  <div class="modal-box">
+    <div class="result-icon" id="damage-result-icon">✓</div>
+    <div class="modal-title" id="damage-result-title">ส่งรายงานแล้ว</div>
+    <div class="modal-sub" id="damage-result-sub"></div>
+    <div class="result-detail" id="damage-result-detail"></div>
+    <button id="btn-damage-result-list" class="btn-outline">ดูรายงานสินค้าเสียหาย</button>
+    <button id="btn-damage-result-retry" class="btn-save" hidden>ลองส่งอีกครั้ง</button>
+    <button id="btn-damage-result-close" class="btn-cancel">ปิด</button>
+  </div>
+</div>
+
+<!-- ================= MODAL: PHOTO VIEWER ================= -->
+<div id="modal-photo" class="modal-overlay">
+  <div class="modal-box">
+    <div class="photo-view-wrap"><img id="photo-view" alt="รูปสินค้าเสียหาย"></div>
+    <div class="modal-sub" id="photo-view-status"></div>
+    <button id="btn-photo-close" class="btn-cancel">ปิด</button>
   </div>
 </div>
 

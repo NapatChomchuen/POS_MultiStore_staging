@@ -383,3 +383,7 @@ textarea.input { min-height: 120px; resize: vertical; }
   white-space: pre-wrap; word-break: break-word;
   background: var(--surface-2); border-radius: 10px; padding: 10px 12px; font-size: 14px;
 }
+
+/* staff damage report photo */
+.photo-box { display: flex; justify-content: center; align-items: center; min-height: 120px; margin-bottom: 8px; }
+.photo-box img { max-width: 100%; max-height: 60vh; border-radius: 10px; }

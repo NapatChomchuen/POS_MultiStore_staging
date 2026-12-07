@@ -399,7 +399,7 @@ function renderOverview() {
   const avg = t.orders ? t.revenue / t.orders : 0;
   const costedShare = t.revenue ? Math.round((t.revenue_costed / t.revenue) * 100) : 0;
 
-  const damage = (d.damaged || []).filter(x => x.status !== 'ยกเลิก' && x.timestamp.slice(0, 10) >= range[0] && x.timestamp.slice(0, 10) <= range[1] && (state.store === 'all' || x.store_id === state.store));
+  const damage = (d.damaged || []).filter(x => x.status === 'บันทึกแล้ว' && x.timestamp.slice(0, 10) >= range[0] && x.timestamp.slice(0, 10) <= range[1] && (state.store === 'all' || x.store_id === state.store));
   const damageLoss = damage.reduce((s, x) => s + (x.cost_loss || 0), 0);
   const damageQty = damage.reduce((s, x) => s + x.qty, 0);
 
@@ -430,6 +430,10 @@ function renderOverview() {
   const ljEnabled = lj.status && lj.status.config && lj.status.config.enabled;
   if (ljEnabled && (lj.age_sec === null || lj.age_sec > 600)) {
     alerts.push(`<div class="alert warning"><span>📣 LineJs ไม่ได้ติดต่อมา ${lj.age_sec ? Math.round(lj.age_sec / 60) + ' นาที' : ''} — คอมที่ร้านอาจปิดอยู่</span><button class="btn small" data-act="goto" data-id="linejs">ดู</button></div>`);
+  }
+  const pendingDamage = (d.damaged || []).filter(x => x.status === 'รอตรวจ');
+  if (pendingDamage.length) {
+    alerts.push(`<div class="alert warning"><span>⏳ คนส่งแจ้งสินค้าเสียหาย รอคุณตรวจ ${pendingDamage.length} รายการ</span><button class="btn small" data-act="goto" data-id="damage">ตรวจ</button></div>`);
   }
   const recentErr = (d.errors || []).filter(e => e.timestamp.slice(0, 10) === today);
   if (recentErr.length) alerts.push(`<div class="alert info"><span>🛠 วันนี้ระบบบันทึกข้อผิดพลาด ${recentErr.length} รายการ</span><button class="btn small" data-act="goto" data-id="system">ดู</button></div>`);
@@ -601,12 +605,19 @@ function renderStock() {
 }
 
 /* ---------------- tab: damaged goods ---------------- */
+const DAMAGE_BADGE = {
+  'รอตรวจ': '<span class="badge warning">⏳ รอตรวจ</span>',
+  'บันทึกแล้ว': '<span class="badge good">✓ ยืนยันแล้ว</span>',
+  'ไม่อนุมัติ': '<span class="badge neutral">✕ ไม่อนุมัติ</span>',
+  'ยกเลิก': '<span class="badge neutral">✕ ยกเลิกแล้ว</span>',
+};
+
 function renderDamage() {
   const d = state.data;
   const today = bangkokNow().ymd;
   const monthStart = today.slice(0, 8) + '01';
-  const live = (d.damaged || []).filter(x => x.status !== 'ยกเลิก');
-  const month = live.filter(x => x.timestamp.slice(0, 10) >= monthStart);
+  const confirmed = (d.damaged || []).filter(x => x.status === 'บันทึกแล้ว');
+  const month = confirmed.filter(x => x.timestamp.slice(0, 10) >= monthStart);
   const byItem = {};
   month.forEach(x => {
     const b = byItem[x.item_id] || (byItem[x.item_id] = { name: x.item_name, qty: 0, loss: 0 });
@@ -617,21 +628,48 @@ function renderDamage() {
   const qty = month.reduce((s, x) => s + x.qty, 0);
   const noCost = month.filter(x => x.cost_loss === null).length;
 
-  const list = (d.damaged || []).slice(0, 40).map(x => `
-    <div class="list-item${x.status === 'ยกเลิก' ? ' voided' : ''}">
+  // reports with a photo: the photo sits on one line of the report
+  const photoReports = {};
+  (d.damaged || []).forEach(x => { if (x.has_photo && x.report_id) photoReports[x.report_id] = x.damage_id; });
+  const photoBtn = x => {
+    const id = x.has_photo ? x.damage_id : (x.report_id && photoReports[x.report_id]);
+    return id ? `<button class="btn small" data-act="damage-photo" data-id="${esc(id)}">📷 ดูรูป</button>` : '';
+  };
+
+  const pending = (d.damaged || []).filter(x => x.status === 'รอตรวจ');
+  const pendingHtml = pending.map(x => `
+    <div class="list-item">
+      <div class="top"><span><b>${esc(x.item_name)}</b> × ${fmtQty(x.qty)} แพ็ค</span><span class="num">${x.cost_loss !== null ? baht(x.cost_loss, 2) + ' ฿' : '<span class="muted small">ไม่มีต้นทุน</span>'}</span></div>
+      <div class="meta">${esc(x.timestamp.slice(0, 16))} · ${esc(storeName(x.store_id))} · แจ้งโดย <b>${esc(x.user_name || '-')}</b> · ${esc(x.reason)}${x.note ? ' · ' + esc(x.note) : ''}</div>
+      <div class="flags">
+        <button class="btn small primary" data-act="approve-damage" data-id="${esc(x.damage_id)}">✓ ยืนยัน (ตัดสต็อก)</button>
+        <button class="btn small danger" data-act="reject-damage" data-id="${esc(x.damage_id)}">✕ ไม่อนุมัติ</button>
+        ${photoBtn(x)}
+      </div>
+    </div>`).join('');
+
+  const list = (d.damaged || []).filter(x => x.status !== 'รอตรวจ').slice(0, 40).map(x => `
+    <div class="list-item${x.status === 'บันทึกแล้ว' ? '' : ' voided'}">
       <div class="top"><span><b>${esc(x.item_name)}</b> × ${fmtQty(x.qty)}</span><span class="num">${x.cost_loss !== null ? baht(x.cost_loss, 2) + ' ฿' : '<span class="muted small">ไม่มีต้นทุน</span>'}</span></div>
-      <div class="meta">${esc(x.timestamp.slice(0, 16))} · ${esc(storeName(x.store_id))} · ${esc(x.reason)}${x.note ? ' · ' + esc(x.note) : ''} · ${esc(x.user_name || '')}</div>
-      ${x.status === 'ยกเลิก' ? '<div class="flags"><span class="badge neutral">✕ ยกเลิกรายการแล้ว</span></div>'
-        : `<div class="flags"><button class="btn small danger" data-act="void-damage" data-id="${esc(x.damage_id)}">ยกเลิกรายการนี้ (คืนสต็อก)</button></div>`}
+      <div class="meta">${esc(x.timestamp.slice(0, 16))} · ${esc(storeName(x.store_id))} · ${esc(x.reason)}${x.note ? ' · ' + esc(x.note) : ''} · ${esc(x.user_name || '')}${x.approved_by && x.approved_by !== x.user_name ? ' · ตรวจโดย ' + esc(x.approved_by) : ''}</div>
+      <div class="flags">${DAMAGE_BADGE[x.status] || ''}
+        ${x.status === 'บันทึกแล้ว' ? `<button class="btn small danger" data-act="void-damage" data-id="${esc(x.damage_id)}">ยกเลิกรายการนี้ (คืนสต็อก)</button>` : ''}
+        ${photoBtn(x)}</div>
     </div>`).join('') || '<div class="muted small">ยังไม่มีรายการ</div>';
 
   return `
+    ${pending.length ? `
+    <div class="section">
+      <div class="section-head"><h2>⏳ คนส่งแจ้งมา รอคุณตรวจ (${pending.length})</h2></div>
+      <div class="card list">${pendingHtml}</div>
+      <p class="small muted">กด ✓ ยืนยัน แล้วระบบจะตัดสต็อกตอนนั้น · ✕ ไม่อนุมัติ จะไม่แตะสต็อก</p>
+    </div>` : ''}
     <div class="section">
       <button class="btn primary block" data-act="damage-new">+ บันทึกสินค้าเสียหาย</button>
     </div>
     <div class="section">
       <div class="grid grid-2">
-        <div class="card kpi"><div class="label">เสียหายเดือนนี้</div><div class="value num">${fmtQty(qty)} ชิ้น</div><div class="sub">${month.length} รายการ</div></div>
+        <div class="card kpi"><div class="label">เสียหายเดือนนี้ (ยืนยันแล้ว)</div><div class="value num">${fmtQty(qty)} ชิ้น</div><div class="sub">${month.length} รายการ</div></div>
         <div class="card kpi"><div class="label">มูลค่าความเสียหาย (ต้นทุน)</div><div class="value num">${baht(loss, 2)} ฿</div><div class="sub">${noCost ? `${noCost} รายการไม่มีต้นทุนในชีต` : 'ทุกรายการมีต้นทุน'}</div></div>
       </div>
     </div>
@@ -643,6 +681,27 @@ function renderDamage() {
       <div class="section-head"><h2>รายการล่าสุด</h2></div>
       <div class="card list">${list}</div>
     </div>`;
+}
+
+/** Photos are fetched one at a time (each is tens of KB) and kept for the visit. */
+const photoCache = {};
+async function showDamagePhoto(damageId) {
+  openModal('รูปสินค้าเสียหาย', `<div class="photo-box" id="photo-box"><span class="muted">กำลังโหลดรูป...</span></div>`, null);
+  document.querySelector('#modal-form [type=submit]').hidden = true;
+  document.querySelector('#modal-form [data-act="modal-close"]').textContent = 'ปิด';
+  try {
+    let uri = photoCache[damageId];
+    if (!uri) {
+      const res = await apiGet('getDamagePhoto', { client_id: state.clientId, damage_id: damageId });
+      if (!res.ok) throw new Error(res.error);
+      uri = photoCache[damageId] = res.photo;
+    }
+    const box = document.getElementById('photo-box');
+    if (box) { box.innerHTML = ''; const img = new Image(); img.alt = 'รูปสินค้าเสียหาย'; img.src = uri; box.appendChild(img); }
+  } catch (err) {
+    const box = document.getElementById('photo-box');
+    if (box) box.innerHTML = `<span class="muted">โหลดรูปไม่สำเร็จ: ${esc(err.message || err)}</span>`;
+  }
 }
 
 /* ---------------- tab: store hours ---------------- */
@@ -1039,6 +1098,13 @@ function bindEvents() {
     else if (act === 'count') formCount(id);
     else if (act === 'item-settings') formItemSettings(id);
     else if (act === 'damage-new') formDamage();
+    else if (act === 'approve-damage') {
+      ownerAction('approveDamage', { damage_id: id }, 'ยืนยันแล้ว — ตัดสต็อกเรียบร้อย').catch(() => {});
+    }
+    else if (act === 'reject-damage') {
+      if (confirm('ไม่อนุมัติรายการนี้? สต็อกจะไม่ถูกตัด')) ownerAction('rejectDamage', { damage_id: id }, 'ไม่อนุมัติรายการแล้ว').catch(() => {});
+    }
+    else if (act === 'damage-photo') showDamagePhoto(id);
     else if (act === 'void-damage') {
       if (confirm('ยกเลิกรายการเสียหายนี้? ระบบจะคืนสต็อกที่ตัดไปให้')) ownerAction('voidDamage', { damage_id: id }, 'ยกเลิกรายการแล้ว').catch(() => {});
     }

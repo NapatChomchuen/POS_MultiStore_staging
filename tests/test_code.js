@@ -216,4 +216,47 @@ prod.ctx.PropertiesService.getScriptProperties().setProperty('LINEJS_STATUS', JS
 prod.api.hourlyHealthCheck();
 ok(prod.mails.some(m => m.subj.includes('LineJs')), 'production emails the owner when LineJs is silent');
 
+console.log('15. staff damage reports (rider app)');
+own('setStock', { item_id: 'a5', qty: 10 });
+own('setStock', { item_id: 'a3', qty: 12 });
+const photoB64 = Buffer.from('fake-jpeg-bytes').toString('base64');
+const rep = (body) => post(Object.assign({ action: 'reportDamage', client_id: 'CID-rider', store_id: 'shop_a', reason: 'แตก / รั่ว', client_uid: 'R-' + Math.random() }, body));
+ok(!post({ action: 'reportDamage', client_id: 'CID-nobody', store_id: 'shop_a', reason: 'x', items: [{ item_id: 'a5', qty: 1 }] }).ok, 'unregistered phone cannot report');
+ok(!rep({ items: [] }).ok, 'report with no items refused');
+ok(!rep({ reason: '', items: [{ item_id: 'a5', qty: 1 }] }).ok, 'report without a reason refused');
+ok(!rep({ items: [{ item_id: 'b1', qty: 1 }] }).ok, 'item from another store refused');
+const rUid = 'R-fixed';
+const r1 = rep({ client_uid: rUid, note: 'ตกจากรถ', items: [{ item_id: 'a5', qty: 2 }, { item_id: 'a3', qty: 1 }], photo_base64: photoB64, photo_mime: 'image/jpeg' });
+ok(r1.ok && r1.count === 2 && r1.report_id, 'staff report with 2 items + photo accepted');
+ok(stock('a5') === 10 && stock('a3') === 12, 'pending report does NOT touch stock');
+const r1again = rep({ client_uid: rUid, items: [{ item_id: 'a5', qty: 2 }, { item_id: 'a3', qty: 1 }] });
+ok(r1again.duplicate && sheetObjs('Damaged').filter(x => x.report_id === r1.report_id).length === 2, 'retried report is not saved twice');
+const dmgRows = sheetObjs('Damaged').filter(x => x.report_id === r1.report_id);
+ok(dmgRows.every(x => x.status === 'รอตรวจ' && x.user_name === 'ไนซ์'), 'rows are pending and carry the reporter name');
+ok(dmgRows[0].photo.startsWith('data:image/jpeg;base64,') && dmgRows[1].photo === '', 'photo stored once, on the first row');
+ok(!rep({ items: [{ item_id: 'a5', qty: 1 }], photo_base64: 'A'.repeat(60000) }).ok, 'oversized photo refused (sheet cell limit)');
+
+const list = get({ action: 'getDamageReports', client_id: 'CID-rider', store_id: 'shop_a' });
+const mineRows = list.reports.filter(x => x.report_id === r1.report_id);
+ok(list.ok && mineRows.length === 2 && mineRows.every(x => x.mine && x.has_photo), 'rider list shows both lines as mine, with photo flag');
+ok(list.reports.every(x => !('cost_loss' in x) && !('photo' in x)), 'rider list carries no cost and no photo data');
+ok(get({ action: 'getDamageReports', client_id: 'CID-owner', store_id: 'shop_a' }).reports.find(x => x.report_id === r1.report_id).mine === false, '"mine" is per phone');
+const ph = get({ action: 'getDamagePhoto', client_id: 'CID-rider', damage_id: mineRows[1].damage_id });
+ok(ph.ok && ph.photo.startsWith('data:image/jpeg'), 'photo fetched for any line of the report');
+ok(!get({ action: 'getDamagePhoto', client_id: 'CID-nobody', damage_id: mineRows[1].damage_id }).ok, 'unregistered phone cannot fetch photos');
+
+d = get({ action: 'getDashboard', client_id: 'CID-owner', fresh: '1' }).dashboard;
+const dashRows = d.damaged.filter(x => x.report_id === r1.report_id);
+ok(dashRows.length === 2 && dashRows.every(x => x.status === 'รอตรวจ') && dashRows.some(x => x.has_photo) && !('photo' in dashRows[0]), 'dashboard sees pending lines, photo flag, no photo data');
+ok(!post({ action: 'approveDamage', client_id: 'CID-rider', damage_id: dashRows[0].damage_id }).ok, 'staff cannot approve');
+const a5line = dashRows.find(x => x.item_id === 'a5'), a3line = dashRows.find(x => x.item_id === 'a3');
+r = own('approveDamage', { damage_id: a5line.damage_id });
+ok(r.ok && stock('a5') === 8, 'approve takes stock off now (a5 10 -> 8)');
+ok(own('approveDamage', { damage_id: a5line.damage_id }).already && stock('a5') === 8, 'approving twice does nothing more');
+r = own('rejectDamage', { damage_id: a3line.damage_id });
+ok(r.ok && stock('a3') === 12, 'reject leaves stock alone');
+const decided = sheetObjs('Damaged').filter(x => x.report_id === r1.report_id);
+ok(decided.find(x => x.item_id === 'a5').status === 'บันทึกแล้ว' && decided.find(x => x.item_id === 'a3').status === 'ไม่อนุมัติ' && decided.every(x => x.approved_by === 'เจ้าของ'), 'statuses + approver recorded');
+ok(own('voidDamage', { damage_id: a5line.damage_id }).ok && stock('a5') === 10, 'cancelling an approved line gives the stock back');
+
 console.log(`\nALL ${passed} CHECKS PASSED`);
