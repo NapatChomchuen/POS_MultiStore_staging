@@ -15,7 +15,7 @@
     },
     staging: {
       ENV: 'staging',
-      GAS_URL: 'PASTE_STAGING_WEB_APP_URL_HERE',
+      GAS_URL: 'https://script.google.com/macros/s/AKfycbwQPp-2tmbWWDvStvLmoFqnF8tkl0Xf_PYzNNA4XfkE7iZ5bwfC6RvHxB-k9lxD-kDI/exec',
     },
   };
 
