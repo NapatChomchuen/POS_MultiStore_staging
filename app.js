@@ -2,7 +2,7 @@
  *  POS Multi-Store v2 — rider app
  *  Talks to the v2 Google Apps Script Web App (see Code.gs / README_v2.md).
  *  v2 adds: closed-shop warning, out-of-stock warning, the two labels on
- *  saved orders, and a Dashboard button for Owner accounts.
+ *  saved orders, and a ☰ menu (Dashboard link for Owner accounts).
  * =================================================================== */
 
 // The v2 Apps Script Web App exec URL lives in config.js (shared with the
@@ -270,11 +270,7 @@ function renderProfile() {
   document.getElementById('profile-permission').textContent = state.user.permission;
   const avatarEl = document.getElementById('profile-avatar');
   avatarEl.style.backgroundImage = state.user.avatar_url ? `url("${state.user.avatar_url}")` : '';
-  // Owner accounts get a shortcut to the dashboard. Staff never see it, and the
-  // backend refuses dashboard requests from anyone who isn't Owner anyway.
-  const perm = String(state.user.permission || '').trim().toLowerCase();
-  const isOwner = perm === 'owner' || perm === 'admin'; // same rule as isOwner_ in Code.gs
-  document.getElementById('btn-dashboard').hidden = !isOwner;
+  // The Dashboard link lives only in the ☰ menu (owner-only item).
   updateDrawer();
 }
 
@@ -407,14 +403,14 @@ function renderStoreGrid() {
 }
 
 /* ---------------- Order entry (Page B) ---------------- */
-async function openStore(store) {
+async function openStore(store, opts = {}) {
   state.currentStore = store;
   state.damageCart = {}; // a damage report belongs to one store
   updateDrawer();
   state.cart = {};
   document.getElementById('order-store-name').textContent = store.name;
   document.getElementById('order-user-name').textContent = state.user ? state.user.name : '';
-  showPage('page-order');
+  if (!opts.stay) showPage('page-order'); // the ☰ store picker goes straight to its own page
 
   // The bootstrap call already brought every store's inventory back, so entering
   // a store is normally instant and costs no request at all. The fetch below is
@@ -1124,8 +1120,9 @@ async function voidOrder(orderId) {
 /* ---------------- Event bindings ---------------- */
 function bindEvents() {
   document.getElementById('btn-confirm-name').addEventListener('click', confirmNewUser);
-  document.getElementById('btn-dashboard').addEventListener('click', () => {
-    window.location.href = 'dashboard.html';
+  document.getElementById('btn-store-pick-close').addEventListener('click', closeStorePick);
+  document.getElementById('modal-store-pick').addEventListener('click', e => {
+    if (e.target.id === 'modal-store-pick') closeStorePick(); // tap outside the box
   });
 
   // courier earnings panel - "จ่ายแล้ว/รีเซ็ต" buttons (delegated since the
@@ -1275,11 +1272,43 @@ function requireStore() {
   return false;
 }
 
+const NAV_LABEL = { order: 'บันทึกออเดอร์', history: 'ดูประวัติออเดอร์', damage: 'แจ้งสินค้าเสียหาย', 'damage-report': 'ดูรายงานสินค้าเสียหาย' };
+
+/** No store chosen yet: ask which one in a popup, then carry on to `target`. */
+function askStoreThen(target) {
+  if (!state.stores || !state.stores.length) { requireStore(); return; }
+  document.getElementById('store-pick-sub').textContent = `ต้องการ${NAV_LABEL[target] || ''}ของร้านไหน?`;
+  const grid = document.getElementById('store-pick-grid');
+  grid.innerHTML = '';
+  state.stores.forEach(store => {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'store-tile';
+    const logoStyle = store.logo_url
+      ? `background-image:url('${optimizedImageUrl(store.logo_url)}')`
+      : `background:${store.color || '#8B7FD6'}`;
+    tile.innerHTML = `
+      <div class="store-logo" style="${logoStyle}">${store.logo_url ? '' : escapeHtml(store.logo_emoji || '')}</div>
+      <div class="store-name">${escapeHtml(store.name)}</div>`;
+    tile.addEventListener('click', async () => {
+      closeStorePick();
+      await openStore(store, { stay: target !== 'order' });
+      navTo(target);
+    });
+    grid.appendChild(tile);
+  });
+  document.getElementById('modal-store-pick').classList.add('active');
+}
+
+function closeStorePick() {
+  document.getElementById('modal-store-pick').classList.remove('active');
+}
+
 function navTo(target) {
   closeDrawer();
   if (target === 'stores') { showPage('page-login'); loadCourierEarnings(); return; }
   if (target === 'dashboard') { window.location.href = 'dashboard.html'; return; }
-  if (!requireStore()) return;
+  if (!state.currentStore) { askStoreThen(target); return; }
   if (target === 'order') showPage('page-order');
   else if (target === 'history') openHistory();
   else if (target === 'damage') openDamage();
