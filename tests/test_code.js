@@ -1,0 +1,219 @@
+// End-to-end test of Code.gs against an in-memory fake Google Sheet.
+// Run before EVERY deploy (see RELEASE.md):   node tests/test_code.js
+const path = require('path');
+const assert = require('assert');
+const { createEnv } = require('./gasmock');
+
+const CODE = process.argv[2] || path.join(__dirname, '..', 'Code.gs');
+const env = createEnv(CODE); // staging mode: own script id, SS_ID = 'MAIN'
+const { api, main, get, post, props } = env;
+let passed = 0;
+const ok = (cond, msg) => { assert.ok(cond, msg); passed++; console.log('  ✓', msg); };
+
+function sheetObjs(name) {
+  const sh = main.getSheetByName(name);
+  const [h, ...rows] = sh.data;
+  return rows.filter(r => r.some(v => v !== '')).map(r => Object.fromEntries(h.map((k, i) => [k, r[i] === undefined ? '' : r[i]])));
+}
+function stock(id) { return sheetObjs('Inventory').find(r => r.item_id === id).stock_qty; }
+function setCell(sheet, matchCol, matchVal, col, val) {
+  const sh = main.getSheetByName(sheet);
+  const h = sh.data[0];
+  const r = sh.data.findIndex((row, i) => i > 0 && row[h.indexOf(matchCol)] === matchVal);
+  sh.data[r][h.indexOf(col)] = val;
+}
+
+console.log('1. v1-shaped sheet');
+api.setup();
+const V1_HEADERS = ['order_id', 'timestamp', 'store_id', 'client_id', 'user_name', 'customer_name', 'customer_phone', 'customer_address', 'customer_note', 'items_json', 'item_summary', 'total', 'courier', 'status', 'commission_paid', 'client_uid'];
+for (const sid of ['shop_a', 'shop_b']) main.getSheetByName('Orders_' + sid).data = [V1_HEADERS.slice()];
+const today = api.bkk_().ymd;
+const yday = api.ymdOffset_(-1);
+const oldA = main.getSheetByName('Orders_shop_a');
+oldA.appendRow(['ORD-1', yday + ' 10:15:00', 'shop_a', 'CID-x', 'Nice', 'ป้า', '', '', '', JSON.stringify([{ item_id: 'a1', item_name: 'Ammarit 600ml x3', qty: 1, price: 100, line_total: 100 }]), 'Ammarit 600ml x3 x1 (100.-)', 100, 'ไนซ์', 'บันทึกแล้ว', '', 'U-1']);
+oldA.appendRow(['ORD-2', yday + ' 11:00:00', 'shop_a', 'CID-x', 'Nice', '', '', '', '', JSON.stringify([{ item_id: 'a5', item_name: 'Crystal 600ml', qty: 2, price: 55, line_total: 110 }]), 'x', 110, 'เอฟ', 'ยกเลิก', true, 'U-2']);
+ok(!main.getSheetByName('Inventory').data[0].includes('stock_qty'), 'v1 Inventory has no stock columns');
+
+console.log('2. setupV2');
+api.setupV2();
+const invH = main.getSheetByName('Inventory').data[0];
+ok(['stock_item_id', 'stock_per_unit', 'stock_qty', 'low_stock_alert'].every(h => invH.includes(h)), 'Inventory got the 4 stock columns');
+const inv = sheetObjs('Inventory');
+ok(inv.find(r => r.item_id === 'a1').stock_item_id === 'a3' && inv.find(r => r.item_id === 'a1').stock_per_unit === 3, 'Ammarit 600ml x3 linked to Ammarit 600ml ×3');
+ok(inv.find(r => r.item_id === 'a2').stock_item_id === 'a4', 'Ammarit 1500ml x3 linked to Ammarit 1500ml');
+ok(['after_hours', 'outsourced', 'stock_json'].every(h => main.getSheetByName('Orders_shop_a').data[0].includes(h)), 'existing Orders tab got the 3 new columns');
+ok(sheetObjs('StoreHours').length === 14, 'StoreHours seeded 7 days × 2 stores');
+ok(props.LINEJS_SECRET && props.LINEJS_SECRET.length >= 20, 'LineJs secret generated');
+ok(env.triggers.length === 2, 'nightly + hourly triggers installed');
+api.setupV2();
+ok(env.triggers.length === 2 && sheetObjs('StoreHours').length === 14, 'setupV2 is safe to re-run');
+const dsY = sheetObjs('DailyStats').find(r => r.date === yday && r.store_id === 'shop_a' && r.dim === 'total');
+ok(dsY && dsY.orders === 1 && dsY.revenue === 100 && dsY.voided === 1, 'DailyStats backfilled from history (1 order, 1 voided)');
+
+console.log('3. users / owner gate');
+const reg = post({ action: 'registerUser', client_id: 'CID-owner', name: 'เจ้าของ', permission: 'Owner' });
+ok(reg.ok && reg.user.permission === 'Staff', 'a phone cannot register itself as Owner');
+post({ action: 'registerUser', client_id: 'CID-rider', name: 'ไนซ์' });
+let d = get({ action: 'getDashboard', client_id: 'CID-owner' });
+ok(!d.ok && d.not_owner, 'dashboard refused before promotion');
+setCell('Users', 'client_id', 'CID-owner', 'permission', 'Owner');
+d = get({ action: 'getDashboard', client_id: 'CID-owner' });
+ok(d.ok && d.dashboard.stores.length === 2, 'Owner gets the dashboard');
+setCell('Users', 'client_id', 'CID-rider', 'permission', 'Admin');
+ok(get({ action: 'getDashboard', client_id: 'CID-rider' }).ok, '"Admin" (v1 owner label) also counts as owner');
+setCell('Users', 'client_id', 'CID-rider', 'permission', 'Staff');
+ok(!post({ action: 'receiveStock', client_id: 'CID-rider', item_id: 'a3', qty: 5 }).ok, 'Staff cannot change stock');
+
+console.log('4. stock + orders');
+const own = (action, body) => post(Object.assign({ action, client_id: 'CID-owner', client_uid: 'X-' + Math.random() }, body));
+for (const sid of ['shop_a', 'shop_b']) {
+  own('saveStoreHours', { store_id: sid, rows: [0, 1, 2, 3, 4, 5, 6].map(day => ({ day, open_time: '00:00', close_time: '00:00', closed: false })) });
+}
+ok(own('setStock', { item_id: 'a3', qty: 10 }).ok && stock('a3') === 10, 'count a3 = 10 packs');
+let r = own('receiveStock', { item_id: 'a4', qty: 2 });
+ok(r.ok && stock('a4') === 2 && r.dashboard, 'receive into an untracked item starts tracking (a4 = 2) and returns dashboard');
+own('receiveStock', { item_id: 'a4', qty: 1, client_uid: 'X-dup' });
+const again = own('receiveStock', { item_id: 'a4', qty: 1, client_uid: 'X-dup' });
+ok(again.duplicate && stock('a4') === 3, 'owner action retried with same uid is applied once (a4 = 3)');
+
+const order = (items, uid) => post({ action: 'submitOrder', store_id: 'shop_a', client_id: 'CID-rider', user_name: 'ไนซ์', courier: 'ไนซ์', customer_name: 'ลูกค้า', items, client_uid: uid });
+const I = (id, qty) => { const it = inv.find(x => x.item_id === id); return { item_id: id, item_name: it.item_name, qty, price: it.price }; };
+
+const o1 = order([I('a1', 2)], 'U-o1');
+ok(o1.ok && !o1.after_hours && o1.outsourced_items.length === 0 && stock('a3') === 4, 'sell 2 × "x3" packs -> 6 packs off a3 (10 -> 4)');
+ok(o1.stock_after.a3 === 4, 'response carries the new stock for the phone');
+ok(order([I('a1', 2)], 'U-o1').duplicate && stock('a3') === 4, 'retried save is not double-counted');
+const o2 = order([I('a1', 2), I('a3', 1)], 'U-o2');
+ok(o2.ok && o2.outsourced_items.length === 1 && o2.outsourced_items[0].includes('x3'), 'short line (needs 6, has 4) labelled "ซื้อจากร้านอื่น"');
+ok(stock('a3') === 3, 'short line deducts nothing, the other line still deducts (4 -> 3); never negative');
+const row2 = sheetObjs('Orders_shop_a').find(x => x.order_id === o2.order_id);
+ok(row2.outsourced.includes('Ammarit 600ml x3') && JSON.parse(row2.stock_json)[0].qty === 1, 'order row stores outsourced text + exact deduction');
+const o3 = order([I('a5', 1)], 'U-o3');
+ok(o3.ok && o3.outsourced_items.length === 0, 'untracked item sells with no stock change and no label');
+
+console.log('5. store hours');
+const t = api.bkk_();
+own('saveStoreHours', { store_id: 'shop_a', rows: [0, 1, 2, 3, 4, 5, 6].map(day => ({ day, open_time: '08:00', close_time: '20:00', closed: day === t.dow })) });
+const o4 = order([I('a5', 1)], 'U-o4');
+ok(o4.ok && o4.after_hours === true, 'order saved on a closed day gets after_hours');
+const hist = get({ action: 'getOrders', store_id: 'shop_a', limit: 10 });
+ok(hist.orders[0].after_hours === true && hist.orders.find(x => x.order_id === o2.order_id).outsourced, 'rider history returns both labels');
+own('addHoliday', { date: today, store_id: '*', note: 'ทดสอบ' });
+ok(api.storeOpenState_(api.readHours_(main), 'shop_b', new Date()).reason === 'holiday', 'holiday closes every store');
+own('removeHoliday', { date: today, store_id: '*' });
+ok(api.readHours_(main).holidays.length === 0, 'holiday removed');
+const cfgN = { holidays: [], hours: [{ store_id: 's', day: 0, open_time: '18:00', close_time: '02:00', closed: false }, { store_id: 's', day: 1, open_time: '', close_time: '', closed: true }] };
+ok(api.storeOpenState_(cfgN, 's', new Date('2026-11-16T01:00:00+07:00')).open === true, 'overnight hours: Monday 01:00 still open from Sunday 18:00-02:00');
+ok(api.storeOpenState_(cfgN, 's', new Date('2026-11-16T03:00:00+07:00')).open === false, 'overnight hours: Monday 03:00 closed');
+
+console.log('6. void');
+const beforeVoid = stock('a3');
+ok(post({ action: 'voidOrder', store_id: 'shop_a', order_id: o1.order_id }).ok && stock('a3') === beforeVoid + 6, 'void puts the 6 packs back');
+ok(post({ action: 'voidOrder', store_id: 'shop_a', order_id: o1.order_id }).already && stock('a3') === beforeVoid + 6, 'voiding twice does nothing more');
+
+console.log('7. damaged goods');
+const a4before = stock('a4');
+r = own('recordDamage', { item_id: 'a2', qty: 1, reason: 'แตก / รั่ว' });
+ok(r.ok && stock('a4') === Math.max(0, a4before - 3), 'damaged "1500ml x3" takes 3 packs off a4 (capped at 0)');
+ok(sheetObjs('Damaged')[0].cost_loss === 75, 'cost loss from cost_price (75)');
+ok(own('voidDamage', { damage_id: r.damage_id }).ok && stock('a4') === a4before, 'cancelling the damage record restores stock');
+
+console.log('8. stats: incremental == nightly rebuild');
+d = get({ action: 'getDashboard', client_id: 'CID-owner', fresh: '1' }).dashboard;
+const rowsToday = d.daily.rows.filter(x => x[0] === today && x[1] === 'shop_a' && x[2] === 'total');
+const liveOrders = sheetObjs('Orders_shop_a').filter(x => String(x.timestamp).startsWith(today) && x.status !== 'ยกเลิก');
+const liveRevenue = liveOrders.reduce((s, x) => s + Number(x.total), 0);
+ok(rowsToday.length === 1 && rowsToday[0][5] === liveOrders.length && Math.abs(rowsToday[0][7] - liveRevenue) < 0.01, `today: ${liveOrders.length} orders / ${liveRevenue} baht match the sheet`);
+ok(rowsToday[0][10] === 1 && rowsToday[0][11] === 1 && rowsToday[0][12] === 1, 'today: 1 after-hours, 1 outsourced, 1 voided');
+const key = x => [x.store_id, x.dim, x.key, x.orders, x.qty, x.revenue, x.cost, x.revenue_costed, x.after_hours, x.outsourced, x.voided];
+const nonZero = x => !(x.orders === 0 && x.qty === 0 && x.revenue === 0 && x.voided === 0);
+const snap = JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === today && nonZero(x)).map(key).sort());
+api.nightlyMaintenance();
+const rebuilt = JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === today && nonZero(x)).map(key).sort());
+ok(rebuilt === snap, 'nightly rebuild from orders reproduces the incremental stats exactly');
+ok(env.copies.length === 0, 'staging nightly makes NO Drive backup');
+const outRow = sheetObjs('DailyStats').find(x => x.date === today && x.dim === 'item' && x.key === 'a1');
+ok(outRow.cost === outRow.revenue_costed, 'outsourced line counts as zero profit (cost = revenue)');
+
+console.log('9. courier earnings');
+ok(Array.isArray(get({ action: 'getCourierEarnings' }).earnings), 'earnings computed');
+const w0 = main.writes;
+ok(post({ action: 'resetCourierEarnings', courier: 'ไนซ์' }).ok, 'reset ok');
+ok(main.writes - w0 === 1, 'reset wrote the paid column in a single setValues');
+
+console.log('10. LineJs relay');
+ok(own('lineJsCommand', { cmd: 'run_now' }).ok, 'dashboard queued "post now"');
+ok(!own('lineJsCommand', { cmd: 'rm -rf' }).ok, 'unknown command rejected');
+ok(post({ action: 'lineJsSync', secret: 'wrong' }).error === 'unauthorized', 'sync with wrong secret refused');
+const s1 = post({ action: 'lineJsSync', secret: props.LINEJS_SECRET, status: { config: { enabled: true } } });
+ok(s1.ok && s1.commands.length === 1 && s1.commands[0].cmd === 'run_now' && s1.hours.length === 7, 'sync hands over the command + shop_a hours');
+const s2 = post({ action: 'lineJsSync', secret: props.LINEJS_SECRET, status: { config: { enabled: true } }, done: [{ cmd_id: s1.commands[0].cmd_id, ok: true, result: 'ok' }] });
+ok(s2.commands.length === 0 && sheetObjs('LineJsCommands')[0].status === 'done', 'next sync reports it done and does not resend');
+main.getSheetByName('LineJsCommands').appendRow(['CMD-' + (Date.now() - 40 * 60000), '', 'run_now', '{}', 'pending', '', '', 'x']);
+const s3 = post({ action: 'lineJsSync', secret: props.LINEJS_SECRET });
+ok(s3.commands.length === 0 && sheetObjs('LineJsCommands')[1].status === 'expired', 'a 40-minute-old command expires instead of firing late');
+env.ctx.PropertiesService.getScriptProperties().setProperty('LINEJS_HEARTBEAT', String(Date.now() - 30 * 60000));
+api.hourlyHealthCheck();
+ok(env.mails.length === 0, 'staging never emails the owner');
+
+console.log('11. archiving keeps unpaid orders');
+const old = api.ymdOffset_(-120);
+oldA.appendRow(['ORD-old-paid', old + ' 09:00:00', 'shop_a', '', '', '', '', '', '', '[]', '', 50, 'ไนซ์', 'บันทึกแล้ว', true, '']);
+oldA.appendRow(['ORD-old-unpaid', old + ' 09:05:00', 'shop_a', '', '', '', '', '', '', '[]', '', 60, 'เทพ', 'บันทึกแล้ว', '', '']);
+const before = sheetObjs('Orders_shop_a').length;
+api.archiveNow();
+const after = sheetObjs('Orders_shop_a');
+ok(after.length === before - 1 && !after.find(x => x.order_id === 'ORD-old-paid') && after.find(x => x.order_id === 'ORD-old-unpaid'), 'old paid order archived, old unpaid order kept');
+
+console.log('12. cache');
+get({ action: 'getDashboard', client_id: 'CID-owner', fresh: '1' });
+ok(get({ action: 'getDashboard', client_id: 'CID-owner' }).dashboard.from_cache === true, 'second dashboard read comes from cache');
+own('setStock', { item_id: 'a3', qty: 7 });
+ok(get({ action: 'getDashboard', client_id: 'CID-owner' }).dashboard.inventory.find(i => i.item_id === 'a3').stock_qty === 7, 'after an owner write the cached dashboard already shows the new stock');
+order([I('a5', 1)], 'U-cache');
+ok(get({ action: 'getDashboard', client_id: 'CID-owner' }).dashboard.from_cache === false, 'a rider order invalidates the dashboard cache');
+ok(!post({ action: 'voidOrder', store_id: 'nope', order_id: 'x' }).ok, 'bad request answered with ok:false, not a crash');
+const boot = get({ action: 'getBootstrap', client_id: 'CID-rider' });
+ok(boot.ok && boot.hours.hours.length === 14 && boot.inventory.shop_a.find(i => i.item_id === 'a3').stock_qty === 7, 'rider bootstrap carries hours + stock');
+
+console.log('13. purchase price + optional cost update');
+const costOf = id => sheetObjs('Inventory').find(r => r.item_id === id).cost_price;
+const a5cost0 = costOf('a5');
+r = own('receiveStock', { item_id: 'a5', qty: 20, total_price: 860 });
+ok(r.ok && r.unit_cost === 43 && costOf('a5') === a5cost0, 'price recorded (860/20 = 43) but cost_price untouched when not ticked');
+const mv = sheetObjs('StockMoves').filter(m => m.type === 'รับของเข้า').pop();
+ok(mv.total_price === 860 && mv.unit_cost === 43, 'StockMoves row carries total_price and unit_cost');
+ok(!own('receiveStock', { item_id: 'a5', qty: 1, set_cost: true }).ok, 'ticking "new cost" without a price is refused');
+r = own('receiveStock', { item_id: 'a3', qty: 10, total_price: 260, set_cost: true });
+ok(r.ok && costOf('a3') === 26 && costOf('a1') === 78, 'ticked: a3 cost 26, linked "x3" pack a1 becomes 78');
+ok(r.cost_updated.length === 2, 'response lists both updated items');
+ok(own('receiveStock', { item_id: 'a3', qty: 3 }).unit_cost === null, 'receiving without a price still works');
+d = get({ action: 'getDashboard', client_id: 'CID-owner', fresh: '1' }).dashboard;
+ok(d.moves.find(m => m.total_price === 260).unit_cost === 26, 'dashboard moves expose the purchase price');
+own('lineJsCommand', { cmd: 'set_config', payload: { enabled: false, intervalMinutes: 67 } });
+d = get({ action: 'getDashboard', client_id: 'CID-owner' }).dashboard;
+ok(d.linejs_commands[0].cmd === 'set_config' && d.linejs_commands[0].payload.enabled === false && d.linejs_commands[0].status === 'pending', 'switch command visible as pending with its target state');
+
+console.log('14. environments');
+ok(get({ action: 'ping' }).env === 'staging' && boot.env === 'staging' && d.env === 'staging', 'this project reports env "staging" (ping, bootstrap, dashboard)');
+const noSheet = createEnv(CODE, { ssProp: null });
+let msg = '';
+try { noSheet.api.getSS_(); } catch (e) { msg = e.message; }
+ok(msg.includes('SS_ID'), 'staging without SS_ID refuses to start');
+const onReal = createEnv(CODE, { ssProp: 'X' });
+onReal.props.SS_ID = onReal.prodSsId;
+msg = '';
+try { onReal.api.getSS_(); } catch (e) { msg = e.message; }
+ok(msg.includes('ห้ามใช้ Sheet จริง'), 'staging pointed at the REAL sheet refuses to start');
+const prod = createEnv(CODE, { scriptId: 'PROD', ssProp: null });
+ok(prod.api.envName_() === 'production' && prod.api.sheetId_() === prod.prodSsId, 'production project uses the real sheet with no setting');
+prod.api.setup();
+prod.api.setupV2();
+prod.api.nightlyMaintenance();
+ok(prod.copies.length === 1, 'production nightly DOES make a Drive backup');
+prod.ctx.PropertiesService.getScriptProperties().setProperty('LINEJS_HEARTBEAT', String(Date.now() - 30 * 60000));
+prod.ctx.PropertiesService.getScriptProperties().setProperty('LINEJS_STATUS', JSON.stringify({ config: { enabled: true } }));
+prod.api.hourlyHealthCheck();
+ok(prod.mails.some(m => m.subj.includes('LineJs')), 'production emails the owner when LineJs is silent');
+
+console.log(`\nALL ${passed} CHECKS PASSED`);

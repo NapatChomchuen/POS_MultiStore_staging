@@ -11,7 +11,8 @@
 
 const GAS_URL = window.POS_CONFIG.GAS_URL;
 const AUTO_REFRESH_MS = 3 * 60 * 1000;
-const LOCAL_KEY = 'dash_v2_last';
+// one cache per environment: staging and production share this origin's localStorage
+const LOCAL_KEY = 'dash_v2_last_' + (window.POS_CONFIG.ENV || 'production');
 
 const DAY_NAMES = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสฯ', 'ศุกร์', 'เสาร์'];
 const DAY_SHORT = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];

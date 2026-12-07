@@ -5,9 +5,15 @@
  *  so the v1 project and the v1 app keep working untouched. See
  *  README_v2.md for the step-by-step switch-over.
  *
+ *  ENVIRONMENTS (see RELEASE.md): the SAME file runs in two Apps Script projects.
+ *   - production = project "POS v2" (PROD_SCRIPT_ID below) -> the real sheet.
+ *   - staging    = any other project -> the sheet named in Project Settings >
+ *     Script Properties > SS_ID. It refuses to start without it, and refuses
+ *     the real sheet's id, so a test can never write into the shop's data.
+ *
  *  V2 QUICK START (existing spreadsheet):
  *  1. script.google.com > New project, paste this whole file.
- *  2. Set SS_ID below (a COPY of the sheet while testing, the real one after).
+ *  2. Staging only: Project Settings > Script Properties > add SS_ID = the copy's id.
  *  3. Run `setupV2` once (adds the new columns/tabs, backfills DailyStats,
  *     installs the nightly/hourly triggers, prints the LineJs secret).
  *  4. Deploy > New deployment > Web app, Execute as: Me, Access: Anyone.
@@ -52,7 +58,10 @@
 //   - while testing: the ID of a COPY of POS_MultiStore_Database
 //     (File > Make a copy, then take the ID from the copy's URL)
 //   - when switching over for real: the real one, 1S2AXBIOSbLNGOUU3kD23H6j-ZP0ttsou8kDkSOkuFcA
-const SS_ID = '1S2AXBIOSbLNGOUU3kD23H6j-ZP0ttsou8kDkSOkuFcA'; // REAL: POS_MultiStore_Database (switched from the test copy 2026-11-14)
+// Production is recognised by the Apps Script project's own id, so the code is
+// byte-identical in both environments and nothing has to be edited per release.
+const PROD_SCRIPT_ID = '1XO1ETl3Wuvm12cz6_teQUPJjxIReRzq-UiHv1SvCNHyUCSWPMYFcmI07'; // project "POS v2"
+const PROD_SS_ID = '1S2AXBIOSbLNGOUU3kD23H6j-ZP0ttsou8kDkSOkuFcA';               // POS_MultiStore_Database (real)
 
 const SHEET_STORES = 'Stores';
 const SHEET_USERS = 'Users';
@@ -82,11 +91,26 @@ const ORDERS_HEADERS = [
 const ORDER_STATUS_SAVED = 'บันทึกแล้ว';
 const ORDER_STATUS_VOID = 'ยกเลิก';
 
+function isProd_() {
+  try { return ScriptApp.getScriptId() === PROD_SCRIPT_ID; } catch (e) { return false; }
+}
+
+function envName_() {
+  return isProd_() ? 'production' : 'staging';
+}
+
+/** Which spreadsheet this project works on. Staging must name its own copy in
+ *  Script Properties and can never be pointed at the real sheet. */
+function sheetId_() {
+  const fromProps = String(PropertiesService.getScriptProperties().getProperty('SS_ID') || '').trim();
+  if (isProd_()) return fromProps || PROD_SS_ID;
+  if (!fromProps) throw new Error('staging: ยังไม่ได้ตั้ง SS_ID ใน Project Settings > Script Properties');
+  if (fromProps === PROD_SS_ID) throw new Error('staging ห้ามใช้ Sheet จริง — ตั้ง SS_ID เป็นสำเนาทดสอบ');
+  return fromProps;
+}
+
 function getSS_() {
-  if (SS_ID.indexOf('PASTE_') === 0) {
-    throw new Error('ยังไม่ได้ใส่ SS_ID ที่บรรทัดบนสุดของ Code.gs');
-  }
-  return SpreadsheetApp.openById(SS_ID);
+  return SpreadsheetApp.openById(sheetId_());
 }
 
 /** ================== ONE-TIME SETUP ================== */
@@ -817,6 +841,7 @@ function logError_(where, err, extra) {
 
 /** Emails the owner, at most once per `minGapMs` for the same `throttleKey`. */
 function sendAlert_(subject, body, throttleKey, minGapMs) {
+  if (!isProd_()) return; // staging errors are expected while testing: no email
   try {
     const props = PropertiesService.getScriptProperties();
     const last = Number(props.getProperty(throttleKey) || 0);
@@ -1594,6 +1619,7 @@ function buildDashboard_(ss) {
   const props = PropertiesService.getScriptProperties();
   return {
     generated_at: nowIso_(),
+    env: envName_(),
     today: t.ymd,
     stores: stores,
     hours: hours.hours,
@@ -1955,9 +1981,10 @@ function nightlyMaintenance() {
   const step = (name, fn) => { try { fn(); } catch (err) { logError_('nightly/' + name, err); } };
 
   step('rebuild', () => withLock_(() => rebuildDailyStats_(ss, 2)));
-  step('backup', () => { backupSpreadsheet_(ss); props.setProperty('LAST_BACKUP', nowIso_()); });
+  // staging data is a throw-away copy: no Drive backups, no archive spreadsheet
+  if (isProd_()) step('backup', () => { backupSpreadsheet_(ss); props.setProperty('LAST_BACKUP', nowIso_()); });
   step('trim', () => trimSheet_(ss, SHEET_ERRORS, 500));
-  if (bkk_().ymd.slice(8) === '01') {
+  if (isProd_() && bkk_().ymd.slice(8) === '01') {
     step('archive', () => { archiveOld_(ss); props.setProperty('LAST_ARCHIVE', nowIso_()); });
   }
   props.setProperty('LAST_NIGHTLY', nowIso_());
@@ -2074,11 +2101,11 @@ function doGet(e) {
   try {
     const ss = getSS_();
 
-    if (action === 'ping') return jsonOut_({ ok: true, version: 'v2', server_now: nowIso_() });
+    if (action === 'ping') return jsonOut_({ ok: true, version: 'v2', env: envName_(), server_now: nowIso_() });
 
     if (action === 'getBootstrap') {
       const boot = buildBootstrap_(ss, p.client_id);
-      return jsonOut_(Object.assign({ ok: true, server_now: nowIso_() }, boot));
+      return jsonOut_(Object.assign({ ok: true, env: envName_(), server_now: nowIso_() }, boot));
     }
 
     if (action === 'getDashboard') {
