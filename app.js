@@ -1668,7 +1668,7 @@ async function showEarningDetail(courier) {
     document.getElementById('earning-body').innerHTML = res.orders.map(o => `
       <div class="earning-order">
         <div class="earning-order-head">
-          <span>${escapeHtml(o.timestamp.slice(5, 16).replace('-', '/'))} · ${escapeHtml(o.customer_name || 'ลูกค้าหน้าร้าน')}</span>
+          <span>${escapeHtml(`${o.timestamp.slice(8, 10)}/${o.timestamp.slice(5, 7)} ${o.timestamp.slice(11, 16)}`)} · ${escapeHtml(o.customer_name || 'ลูกค้าหน้าร้าน')}</span>
           <b>${fmtBaht(o.commission)}</b>
         </div>
         ${o.lines.map(l => `
