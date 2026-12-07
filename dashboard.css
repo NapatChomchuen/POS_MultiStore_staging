@@ -99,7 +99,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: #fff;
 }
 .dash-title { flex: 1; min-width: 0; }
-.dash-title h1 { margin: 0; font-size: 18px; font-weight: 800; }
+.dash-title h1 { margin: 0; font-size: 18px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dash-updated { font-size: 12px; opacity: 0.9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon-btn {
   width: 40px; height: 40px; flex: none;

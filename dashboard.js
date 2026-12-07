@@ -150,7 +150,7 @@ function setUpdated() {
   const el = document.getElementById('dash-updated');
   if (!state.data) { el.textContent = state.loading ? 'กำลังโหลด...' : ''; return; }
   const at = state.data.server_now || state.data.generated_at || '';
-  el.textContent = (state.loading ? 'กำลังอัปเดต... · ' : '') + 'ข้อมูลเมื่อ ' + at.slice(11, 16) + ' น.' + (at.slice(0, 10) !== bangkokNow().ymd ? ' (' + at.slice(0, 10) + ')' : '');
+  el.textContent = 'Dashboard · ' + (state.loading ? 'กำลังอัปเดต... · ' : '') + 'ข้อมูลเมื่อ ' + at.slice(11, 16) + ' น.' + (at.slice(0, 10) !== bangkokNow().ymd ? ' (' + at.slice(0, 10) + ')' : '');
   document.getElementById('btn-refresh').classList.toggle('spinning', state.loading);
 }
 
@@ -379,7 +379,7 @@ function orderFlags(o) {
 const TAB_TITLE = { overview: 'ภาพรวม', stock: 'สต็อก', damage: 'ของเสียหาย', hours: 'เวลาเปิด-ปิด', linejs: 'LineJs', system: 'ระบบ' };
 
 function updateDrawer() {
-  document.getElementById('dash-section').textContent = 'Dashboard · ' + (TAB_TITLE[state.tab] || TAB_TITLE.overview);
+  document.getElementById('dash-section').textContent = TAB_TITLE[state.tab] || TAB_TITLE.overview; // short: fits one line on a phone
   document.querySelectorAll('#drawer-nav [data-tab]').forEach(b => b.classList.toggle('current', b.dataset.tab === state.tab));
   const pending = state.data ? (state.data.damaged || []).filter(x => x.status === 'รอตรวจ').length : 0;
   const badge = document.getElementById('badge-damage');
