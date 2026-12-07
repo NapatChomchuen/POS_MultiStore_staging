@@ -62,7 +62,25 @@ function getOrCreateClientId() {
  * resetCourierEarnings all converge on the same result when repeated. */
 const API_TIMEOUT_MS = 25000;
 
-async function apiFetch(url, options, { timeoutMs = API_TIMEOUT_MS, retries = 1 } = {}) {
+/** How many requests are in flight; drives the moving bar at the top of the screen. */
+let netBusyCount = 0;
+function netBusy(delta) {
+  netBusyCount = Math.max(0, netBusyCount + delta);
+  document.body.classList.toggle('net-busy', netBusyCount > 0);
+}
+
+/** Spinner + text, for lists and boxes that are waiting on the server. */
+function loadingHtml(text) {
+  return `<div class="history-empty loading-row"><span class="spinner"></span>${escapeHtml(text || 'กำลังโหลด...')}</div>`;
+}
+
+async function apiFetch(url, options, opts) {
+  netBusy(+1);
+  try { return await apiFetchInner(url, options, opts); }
+  finally { netBusy(-1); }
+}
+
+async function apiFetchInner(url, options, { timeoutMs = API_TIMEOUT_MS, retries = 1 } = {}) {
   let lastErr;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -148,7 +166,13 @@ async function init() {
   state.clientId = getOrCreateClientId();
 
   bindEvents();
-  await loadBootstrap();
+  const slowTimer = setTimeout(() => { const s = document.getElementById('splash-slow'); if (s) s.hidden = false; }, 7000);
+  try {
+    await loadBootstrap();
+  } finally {
+    clearTimeout(slowTimer);
+    hideSplash();
+  }
 
   // Deliberately last and not awaited: this is the single heaviest query in the
   // app (it scans the whole Orders_shop_a sheet, 8-10s) and nothing on screen
@@ -156,6 +180,15 @@ async function init() {
   // waiting for.
   loadCourierEarnings();
 }
+
+function hideSplash() {
+  const el = document.getElementById('app-splash');
+  if (!el || el.classList.contains('gone')) return;
+  el.classList.add('gone'); // fades out (style.css), then leaves the page
+  setTimeout(() => el.remove(), 400);
+}
+// never let the splash trap anyone, whatever happens during start-up
+setTimeout(hideSplash, 60000);
 
 /** Pulls user + stores + couriers + all inventory + customers in one request. */
 async function loadBootstrap() {
@@ -231,11 +264,21 @@ const EARNINGS_MIN_INTERVAL_MS = 60000;
 async function loadCourierEarnings({ force = false } = {}) {
   if (!force && Date.now() - lastEarningsLoad < EARNINGS_MIN_INTERVAL_MS) return;
   lastEarningsLoad = Date.now();
+  const panel = document.getElementById('courier-earnings');
+  if (panel.hidden) { // first load: show where the numbers will appear
+    document.getElementById('courier-earnings-title').textContent = 'กำลังโหลดค่าส่ง...';
+    document.getElementById('courier-earnings-lines').innerHTML = '<i class="sk sk-line"></i><i class="sk sk-line short"></i>';
+    panel.hidden = false;
+    panel.dataset.loading = '1';
+  }
   try {
     const { earnings } = await apiGet('getCourierEarnings', { client_id: state.clientId });
     renderCourierEarnings(earnings || []);
   } catch (err) {
     console.warn('courier earnings unavailable', err);
+    if (panel.dataset.loading) panel.hidden = true;
+  } finally {
+    delete panel.dataset.loading;
   }
 }
 
@@ -900,7 +943,7 @@ async function submitOrder(retryPayload) {
   const btn = document.getElementById('btn-save-order');
   const btnLabel = btn.textContent;
   btn.disabled = true;
-  btn.textContent = 'กำลังบันทึก...';
+  btn.innerHTML = '<span class="spinner spinner-btn"></span>กำลังบันทึก...';
 
   try {
     // Saving is the one thing that must not give up early, and retrying is safe
@@ -1029,7 +1072,7 @@ async function openHistory() {
 
 async function loadOrders() {
   const listEl = document.getElementById('history-list');
-  listEl.innerHTML = '<div class="history-empty">กำลังโหลด...</div>';
+  listEl.innerHTML = loadingHtml('กำลังโหลดออเดอร์...');
   document.getElementById('history-stats').innerHTML = '';
   try {
     const res = await apiGet('getOrders', { store_id: state.currentStore.store_id, limit: 100 });
@@ -1482,7 +1525,7 @@ async function submitDamage(retryPayload) {
 
   const btn = document.getElementById('btn-damage-submit');
   btn.disabled = true;
-  btn.textContent = 'กำลังส่ง...';
+  btn.innerHTML = '<span class="spinner spinner-btn"></span>กำลังส่ง...';
   try {
     const res = await apiPost('reportDamage', payload, { timeoutMs: 40000, retries: 2 });
     if (!res.ok) throw new Error(res.error || 'ส่งไม่สำเร็จ');
@@ -1528,7 +1571,7 @@ function openDamageReport() {
 
 async function loadDamageReports() {
   const list = document.getElementById('damage-list');
-  list.innerHTML = '<div class="history-empty">กำลังโหลด...</div>';
+  list.innerHTML = loadingHtml('กำลังโหลดรายงาน...');
   document.getElementById('damage-stats').innerHTML = '';
   try {
     const res = await apiGet('getDamageReports', { client_id: state.clientId, store_id: state.currentStore.store_id });
@@ -1605,7 +1648,7 @@ async function showDamagePhoto(damageId, reportKey) {
   const img = document.getElementById('photo-view');
   const status = document.getElementById('photo-view-status');
   img.removeAttribute('src');
-  status.textContent = 'กำลังโหลดรูป...';
+  status.innerHTML = '<span class="loading-row"><span class="spinner"></span>กำลังโหลดรูป...</span>';
   modal.classList.add('active');
   try {
     let uri = state.damagePhotoCache[reportKey];
@@ -1703,7 +1746,7 @@ function fmtBaht(n) {
 async function showEarningDetail(courier) {
   const modal = document.getElementById('modal-earning');
   document.getElementById('earning-title').textContent = 'ค่าส่ง · ' + courier;
-  document.getElementById('earning-sub').textContent = 'กำลังโหลด...';
+  document.getElementById('earning-sub').innerHTML = '<span class="loading-row"><span class="spinner"></span>กำลังโหลด...</span>';
   document.getElementById('earning-body').innerHTML = '';
   modal.classList.add('active');
   try {

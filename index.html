@@ -20,6 +20,15 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<!-- first-open loading screen: hidden by app.js once the shop data has arrived -->
+<div id="app-splash" class="app-splash" role="status" aria-live="polite">
+  <div class="splash-logo"><img src="icons/icon-192.png" alt=""><span class="splash-ring"></span></div>
+  <div class="splash-text">กำลังโหลดข้อมูลร้าน</div>
+  <div class="splash-dots"><i></i><i></i><i></i></div>
+  <div class="splash-slow" id="splash-slow" hidden>เซิร์ฟเวอร์ตอบช้า กำลังรอข้อมูล...</div>
+</div>
+<!-- thin moving bar at the very top whenever the app is talking to the server -->
+<div id="net-bar" class="net-bar" aria-hidden="true"></div>
 
 <!-- ================= PAGE A: PROFILE + STORE PICKER ================= -->
 <section id="page-login" class="page active">
@@ -99,7 +108,7 @@
   <div class="history-stats" id="history-stats"></div>
 
   <div class="history-list" id="history-list">
-    <div class="history-empty">กำลังโหลด...</div>
+    <div class="history-empty loading-row"><span class="spinner"></span>กำลังโหลด...</div>
   </div>
 </section>
 
@@ -233,7 +242,7 @@
   </div>
 
   <div class="history-stats" id="damage-stats"></div>
-  <div class="history-list" id="damage-list"><div class="history-empty">กำลังโหลด...</div></div>
+  <div class="history-list" id="damage-list"><div class="history-empty loading-row"><span class="spinner"></span>กำลังโหลด...</div></div>
 
   <button class="btn-save btn-danger damage-new-btn" data-nav="damage">+ แจ้งสินค้าเสียหาย</button>
 </section>
