@@ -797,8 +797,8 @@ html, body {
   animation: splash-pulse 1.6s ease-in-out infinite;
 }
 .splash-ring {
-  position: absolute; inset: -12px; border-radius: 34px;
-  border: 3px solid transparent; border-top-color: var(--purple); border-right-color: var(--purple);
+  position: absolute; inset: -18px; border-radius: 50%;
+  border: 3px solid #E4E0F8; border-top-color: var(--purple);
   animation: spin 1s linear infinite;
 }
 .splash-text { font-weight: 800; font-size: 16px; color: var(--purple-dark); margin-top: 8px; }
