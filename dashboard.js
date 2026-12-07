@@ -480,7 +480,7 @@ function renderOverview() {
       <td><b>${esc(name)}</b></td>
       <td class="r num">${fmtQty(c.orders)}</td>
       <td class="r num">${baht(c.revenue)}</td>
-      <td class="r num">${unpaid[name] !== undefined ? baht(unpaid[name], 2) : '-'}</td>
+      <td class="r num">${unpaid[name] !== undefined ? `${baht(unpaid[name], 2)} <button class="info-btn" data-act="earning-info" data-id="${esc(name)}" aria-label="ดูที่มาของค่าส่ง ${esc(name)}">i</button>` : '-'}</td>
       <td class="r">${unpaid[name] ? `<button class="btn small" data-act="reset-courier" data-id="${esc(name)}">จ่ายแล้ว</button>` : ''}</td>
     </tr>`;
   }).join('');
@@ -681,6 +681,31 @@ function renderDamage() {
       <div class="section-head"><h2>รายการล่าสุด</h2></div>
       <div class="card list">${list}</div>
     </div>`;
+}
+
+/** ⓘ which unpaid orders make up a courier's commission, line by line. */
+async function showEarningDetail(courier) {
+  openModal('ค่าส่ง · ' + courier, `<div id="earning-box" class="earning-box"><span class="muted">กำลังโหลด...</span></div>`, null);
+  document.querySelector('#modal-form [type=submit]').hidden = true;
+  document.querySelector('#modal-form [data-act="modal-close"]').textContent = 'ปิด';
+  const box = () => document.getElementById('earning-box');
+  try {
+    const res = await apiGet('getCourierEarningDetail', { client_id: state.clientId, courier });
+    if (!res.ok) throw new Error(res.error);
+    const pct = Math.round(res.rate * 100);
+    const skip = { no_cost: 'ไม่นับ (ยังไม่มีต้นทุน)', outsourced: 'ไม่นับ (ซื้อจากร้านอื่น)' };
+    if (!box()) return;
+    box().innerHTML = `
+      <p class="small muted">ค้างจ่าย <b>${baht(res.total, 2)} ฿</b> จาก ${res.count} ออเดอร์ (ตั้งแต่จ่ายครั้งล่าสุด) · ค่าส่ง ${pct}% ของกำไร</p>
+      ${res.orders.map(o => `
+        <div class="list-item">
+          <div class="top"><span>${esc(o.timestamp.slice(0, 16))} · ${esc(o.customer_name || 'ลูกค้าหน้าร้าน')}</span><b class="num">${baht(o.commission, 2)} ฿</b></div>
+          ${o.lines.map(l => `<div class="meta">${esc(l.item_name)} ×${esc(l.qty)} — ${l.skipped ? skip[l.skipped] || 'ไม่นับ'
+            : `ขาย ${baht(l.line_total, 2)} − ทุน ${baht(l.cost, 2)} = ${baht(l.margin, 2)} × ${pct}% = ${baht(l.commission, 2)}`}</div>`).join('')}
+        </div>`).join('') || '<div class="muted small">ไม่มีออเดอร์ค้างจ่าย</div>'}`;
+  } catch (err) {
+    if (box()) box().innerHTML = `<span class="muted">โหลดไม่สำเร็จ: ${esc(err.message || err)}</span>`;
+  }
 }
 
 /** Photos are fetched one at a time (each is tens of KB) and kept for the visit. */
@@ -1012,10 +1037,16 @@ function formDamage() {
     <label class="field"><span>ร้าน</span><select class="input" name="store" data-act-change="damage-store">${d.stores.map(s => `<option value="${esc(s.store_id)}"${s.store_id === sid ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
     <label class="field"><span>สินค้า</span><select class="input" name="item" id="damage-item">${itemOptions(sid, '')}</select></label>
     <label class="field"><span>จำนวน (ชิ้นตามหน่วยที่ขาย)</span><input class="input" name="qty" type="number" inputmode="decimal" min="0.01" step="any" required></label>
-    <label class="field"><span>สาเหตุ</span><select class="input" name="reason">${DAMAGE_REASONS.map(r => `<option>${esc(r)}</option>`).join('')}</select></label>
+    <div class="field"><span>สาเหตุ (เลือกได้หลายอย่าง)</span>
+      ${DAMAGE_REASONS.map((r, i) => `<label class="check"><input type="checkbox" name="reason_${i}" value="${esc(r)}"> ${esc(r)}</label>`).join('')}
+    </div>
     <label class="field"><span>หมายเหตุ</span><input class="input" name="note" type="text"></label>
     <p class="small muted">ระบบจะตัดสต็อกออกให้ และคิดมูลค่าความเสียหายจากต้นทุน (cost_price) ในชีต</p>`,
-  f => ownerAction('recordDamage', { item_id: f.item, qty: Number(f.qty), reason: f.reason, note: f.note }, 'บันทึกของเสียหายแล้ว'));
+  f => {
+    const reasons = DAMAGE_REASONS.filter((r, i) => f['reason_' + i]);
+    if (!reasons.length) { toast('เลือกสาเหตุอย่างน้อย 1 อย่าง'); return Promise.reject(new Error('no reason')); }
+    return ownerAction('recordDamage', { item_id: f.item, qty: Number(f.qty), reasons, note: f.note }, 'บันทึกของเสียหายแล้ว');
+  });
 }
 
 function formHoliday() {
@@ -1105,6 +1136,7 @@ function bindEvents() {
       if (confirm('ไม่อนุมัติรายการนี้? สต็อกจะไม่ถูกตัด')) ownerAction('rejectDamage', { damage_id: id }, 'ไม่อนุมัติรายการแล้ว').catch(() => {});
     }
     else if (act === 'damage-photo') showDamagePhoto(id);
+    else if (act === 'earning-info') showEarningDetail(id);
     else if (act === 'void-damage') {
       if (confirm('ยกเลิกรายการเสียหายนี้? ระบบจะคืนสต็อกที่ตัดไปให้')) ownerAction('voidDamage', { damage_id: id }, 'ยกเลิกรายการแล้ว').catch(() => {});
     }

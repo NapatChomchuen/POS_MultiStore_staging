@@ -170,6 +170,8 @@ function applyBootstrap(res) {
   state.customersLoaded = true;
   state.inventoryByStore = res.inventory || {};
   state.hours = res.hours || { hours: [], holidays: [] };
+  state.myCourier = res.my_courier || '';
+  state.courierChoices = res.courier_choices || [];
 
   renderStoreGrid();
 
@@ -216,7 +218,7 @@ async function loadCourierEarnings({ force = false } = {}) {
   if (!force && Date.now() - lastEarningsLoad < EARNINGS_MIN_INTERVAL_MS) return;
   lastEarningsLoad = Date.now();
   try {
-    const { earnings } = await apiGet('getCourierEarnings');
+    const { earnings } = await apiGet('getCourierEarnings', { client_id: state.clientId });
     renderCourierEarnings(earnings || []);
   } catch (err) {
     console.warn('courier earnings unavailable', err);
@@ -230,11 +232,16 @@ function renderCourierEarnings(earnings) {
     panel.hidden = true;
     return;
   }
+  const owner = isOwnerUser();
+  document.getElementById('courier-earnings-title').textContent = owner
+    ? 'รายได้คนส่งที่ยังไม่จ่าย (ผู้ชายขายน้ำ)'
+    : 'ค่าส่งของฉันที่ยังไม่ได้รับ (ผู้ชายขายน้ำ)';
   linesEl.innerHTML = earnings.map(e => `
     <div class="courier-earnings-line">
-      <span class="courier-earnings-name">${e.courier}</span>
+      <span class="courier-earnings-name">${escapeHtml(e.courier)}</span>
       <span class="courier-earnings-amt">${e.total.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท</span>
-      <button class="courier-reset-btn" data-courier="${e.courier}">จ่ายแล้ว/รีเซ็ต</button>
+      <button class="courier-info-btn" data-info="${escapeHtml(e.courier)}" aria-label="ดูที่มาของค่าส่ง ${escapeHtml(e.courier)}">i</button>
+      ${owner ? `<button class="courier-reset-btn" data-courier="${escapeHtml(e.courier)}">จ่ายแล้ว/รีเซ็ต</button>` : ''}
     </div>
   `).join('');
   panel.hidden = false;
@@ -245,7 +252,7 @@ async function resetCourierEarnings(courierName) {
   if (!ok) return;
 
   try {
-    const res = await apiPost('resetCourierEarnings', { courier: courierName });
+    const res = await apiPost('resetCourierEarnings', { courier: courierName, client_id: state.clientId });
     if (res.ok) {
       showToast(`รีเซ็ตยอดของ ${courierName} แล้ว`);
       loadCourierEarnings({ force: true }); // the numbers really did just change
@@ -817,39 +824,46 @@ function readCustomerFormState() {
   };
 }
 
-async function renderCourierOptions() {
-  const wrap = document.getElementById('courier-options');
-  wrap.innerHTML = '<div class="modal-sub">กำลังโหลด...</div>';
-  if (!state.couriers.length) {
-    try {
-      const { couriers } = await apiGet('getCouriers');
-      state.couriers = couriers || [];
-    } catch (err) {
-      console.error(err);
-    }
+/* The courier is the app user saving the order (their Users.courier_name, or
+ * their name). Owner/Admin get a picker to record an order for someone else —
+ * the server enforces both rules, this only shows them. No request needed. */
+function myCourierName() {
+  return state.myCourier || (state.user ? state.user.name : '');
+}
+
+function renderCourierOptions() {
+  const self = document.getElementById('courier-self');
+  const select = document.getElementById('courier-select');
+  const choices = isOwnerUser() ? (state.courierChoices || []) : [];
+  if (!choices.length) {
+    self.hidden = false;
+    self.innerHTML = `🛵 <b>${escapeHtml(myCourierName() || '-')}</b> <span class="muted">(คุณ)</span>`;
+    select.hidden = true;
+    return;
   }
-  state.pendingCourier = null;
-  wrap.innerHTML = '';
-  state.couriers.forEach(c => {
-    const btn = document.createElement('button');
-    btn.className = 'courier-btn';
-    btn.textContent = c.name;
-    btn.dataset.id = c.courier_id;
-    btn.addEventListener('click', () => {
-      const customerForm = readCustomerFormState();
-      if (!customerForm.valid) {
-        showToast('กรุณาใส่ชื่อลูกค้าก่อนเลือกผู้จัดส่ง');
-        document.getElementById('customer-search').focus();
-        return;
-      }
-      state.pendingCourier = c.name;
-      state.pendingCustomerFields = customerForm.fields;
-      wrap.querySelectorAll('.courier-btn').forEach(b => b.classList.remove('selected'));
-      btn.classList.add('selected');
-      submitOrder();
-    });
-    wrap.appendChild(btn);
-  });
+  self.hidden = false;
+  self.innerHTML = '<span class="muted">บันทึกในชื่อคนส่ง:</span>';
+  select.hidden = false;
+  const mine = myCourierName();
+  const opts = [{ client_id: '', courier: mine + ' (ฉันเอง)' }]
+    .concat(choices.filter(c => c.courier !== mine));
+  select.innerHTML = opts.map(c => `<option value="${escapeHtml(c.client_id)}">${escapeHtml(c.courier)}</option>`).join('');
+}
+
+function confirmOrder() {
+  const customerForm = readCustomerFormState();
+  if (!customerForm.valid) {
+    showToast('กรุณาใส่ชื่อลูกค้าก่อน');
+    document.getElementById('customer-search').focus();
+    return;
+  }
+  const select = document.getElementById('courier-select');
+  const pickedId = select.hidden ? '' : select.value;
+  const picked = pickedId ? (state.courierChoices || []).find(c => c.client_id === pickedId) : null;
+  state.pendingCourier = picked ? picked.courier : myCourierName();
+  state.pendingCourierClientId = pickedId;
+  state.pendingCustomerFields = customerForm.fields;
+  submitOrder();
 }
 
 /** A one-off id for each save attempt. If the connection drops halfway, the
@@ -868,6 +882,7 @@ async function submitOrder(retryPayload) {
     user_name: state.user ? state.user.name : '',
     items: Object.values(state.cart),
     courier: state.pendingCourier,
+    courier_client_id: state.pendingCourierClientId || '',
     client_uid: newClientUid(),
   }, state.pendingCustomerFields || {});
   state.lastSubmit = payload;
@@ -958,7 +973,7 @@ function showResultModal(ok, res, payload) {
     detail.innerHTML = flags.join('') + `
       ${customerName ? `<div class="result-line"><span>ลูกค้า</span><b>${escapeHtml(customerName)}</b></div>` : ''}
       <div class="result-line"><span>ยอดรวม</span><b>${res.total} บาท</b></div>
-      <div class="result-line"><span>คนส่ง</span><b>${escapeHtml(payload.courier || '-')}</b></div>
+      <div class="result-line"><span>คนส่ง</span><b>${escapeHtml(res.courier || payload.courier || '-')}</b></div>
       <div class="result-line"><span>เวลา</span><b>${escapeHtml(res.timestamp || nowLocalString())}</b></div>
       <div class="result-line"><span>เลขที่</span><b>${escapeHtml(String(res.order_id || '-'))}</b></div>
     `;
@@ -1280,7 +1295,7 @@ function navTo(target) {
  * ================================================================ */
 const DAMAGE_REASONS = ['แตก / รั่ว', 'หมดอายุ', 'บุบ / ฉลากเสีย', 'หาย', 'อื่นๆ'];
 state.damageCart = {};     // item_id -> qty
-state.damageReason = '';
+state.damageReasons = []; // several can be ticked
 state.damagePhoto = null;  // { base64, mime, dataUrl }
 state.lastDamageSubmit = null;
 state.damageReports = [];
@@ -1338,7 +1353,7 @@ function changeDamageQty(itemId, delta) {
 
 function renderDamageReasons() {
   document.getElementById('damage-reasons').innerHTML = DAMAGE_REASONS.map(r =>
-    `<button type="button" class="reason-chip${state.damageReason === r ? ' active' : ''}" data-reason="${escapeHtml(r)}">${escapeHtml(r)}</button>`).join('');
+    `<button type="button" class="reason-chip${state.damageReasons.includes(r) ? ' active' : ''}" aria-pressed="${state.damageReasons.includes(r)}" data-reason="${escapeHtml(r)}">${state.damageReasons.includes(r) ? '✓ ' : ''}${escapeHtml(r)}</button>`).join('');
 }
 
 function renderDamageSummary() {
@@ -1389,7 +1404,7 @@ function clearDamagePhoto() {
 
 function resetDamageForm() {
   state.damageCart = {};
-  state.damageReason = '';
+  state.damageReasons = [];
   document.getElementById('damage-note').value = '';
   clearDamagePhoto();
   renderDamageGrid();
@@ -1402,12 +1417,13 @@ async function submitDamage(retryPayload) {
   if (!payload) {
     const items = Object.keys(state.damageCart).map(id => ({ item_id: id, qty: state.damageCart[id] }));
     if (!items.length) { showToast('เลือกสินค้าที่เสียหายก่อน'); return; }
-    if (!state.damageReason) { showToast('เลือกสาเหตุก่อน'); return; }
+    if (!state.damageReasons.length) { showToast('เลือกสาเหตุอย่างน้อย 1 อย่าง'); return; }
     payload = {
       store_id: state.currentStore.store_id,
       client_id: state.clientId,
       items,
-      reason: state.damageReason,
+      reasons: state.damageReasons.slice(),
+      reason: state.damageReasons.join(', '),
       note: document.getElementById('damage-note').value.trim(),
       client_uid: newClientUid(), // retry with the same uid can never save twice
     };
@@ -1584,7 +1600,9 @@ function bindDrawerAndDamage() {
   document.getElementById('damage-reasons').addEventListener('click', e => {
     const chip = e.target.closest('[data-reason]');
     if (!chip) return;
-    state.damageReason = chip.dataset.reason;
+    const r = chip.dataset.reason;
+    const i = state.damageReasons.indexOf(r);
+    if (i > -1) state.damageReasons.splice(i, 1); else state.damageReasons.push(r);
     renderDamageReasons();
   });
   document.getElementById('btn-damage-photo').addEventListener('click', () => document.getElementById('input-damage-photo').click());
@@ -1615,6 +1633,54 @@ function bindDrawerAndDamage() {
     if (b) showDamagePhoto(b.dataset.photo, b.dataset.report);
   });
   document.getElementById('btn-photo-close').addEventListener('click', () => document.getElementById('modal-photo').classList.remove('active'));
+
+  document.getElementById('btn-confirm-order').addEventListener('click', confirmOrder);
+  document.getElementById('courier-earnings-lines').addEventListener('click', e => {
+    const b = e.target.closest('.courier-info-btn');
+    if (b) showEarningDetail(b.dataset.info);
+  });
+  document.getElementById('btn-earning-close').addEventListener('click', () => document.getElementById('modal-earning').classList.remove('active'));
+}
+
+/* ================================================================
+ *  ⓘ COURIER EARNINGS BREAKDOWN
+ *  Which unpaid orders make up a courier's total, line by line:
+ *  sale − cost = margin × rate. Riders can open only their own.
+ * ================================================================ */
+const SKIP_LABEL = { no_cost: 'ไม่นับ (ยังไม่มีต้นทุน)', outsourced: 'ไม่นับ (ซื้อจากร้านอื่น)' };
+
+function fmtBaht(n) {
+  return Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+async function showEarningDetail(courier) {
+  const modal = document.getElementById('modal-earning');
+  document.getElementById('earning-title').textContent = 'ค่าส่ง · ' + courier;
+  document.getElementById('earning-sub').textContent = 'กำลังโหลด...';
+  document.getElementById('earning-body').innerHTML = '';
+  modal.classList.add('active');
+  try {
+    const res = await apiGet('getCourierEarningDetail', { client_id: state.clientId, courier });
+    if (!res.ok) throw new Error(res.error || 'โหลดไม่สำเร็จ');
+    const pct = Math.round(res.rate * 100);
+    document.getElementById('earning-sub').textContent =
+      `ค้างจ่าย ${fmtBaht(res.total)} บาท จาก ${res.count} ออเดอร์ (ตั้งแต่จ่ายครั้งล่าสุด) · ค่าส่ง ${pct}% ของกำไร`;
+    document.getElementById('earning-body').innerHTML = res.orders.map(o => `
+      <div class="earning-order">
+        <div class="earning-order-head">
+          <span>${escapeHtml(o.timestamp.slice(5, 16).replace('-', '/'))} · ${escapeHtml(o.customer_name || 'ลูกค้าหน้าร้าน')}</span>
+          <b>${fmtBaht(o.commission)}</b>
+        </div>
+        ${o.lines.map(l => `
+          <div class="earning-line">
+            <span>${escapeHtml(l.item_name)} ×${escapeHtml(String(l.qty))}</span>
+            <span class="muted">${l.skipped ? SKIP_LABEL[l.skipped] || 'ไม่นับ'
+              : `ขาย ${fmtBaht(l.line_total)} − ทุน ${fmtBaht(l.cost)} = ${fmtBaht(l.margin)} × ${pct}%`}</span>
+          </div>`).join('')}
+      </div>`).join('') || '<div class="history-empty">ไม่มีออเดอร์ค้างจ่าย</div>';
+  } catch (err) {
+    document.getElementById('earning-sub').textContent = 'โหลดไม่สำเร็จ: ' + (err.message || err);
+  }
 }
 
 document.addEventListener('DOMContentLoaded', init);

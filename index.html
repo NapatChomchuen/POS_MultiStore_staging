@@ -38,7 +38,7 @@
 
   <!-- Courier commission summary — shop_a orders only, hidden if there's nothing to show yet -->
   <div class="courier-earnings" id="courier-earnings" hidden>
-    <div class="courier-earnings-title">รายได้คนส่งที่ยังไม่จ่าย (ผู้ชายขายน้ำ)</div>
+    <div class="courier-earnings-title" id="courier-earnings-title">รายได้คนส่งที่ยังไม่จ่าย (ผู้ชายขายน้ำ)</div>
     <div class="courier-earnings-lines" id="courier-earnings-lines"></div>
   </div>
 
@@ -155,8 +155,11 @@
 
     <div class="checkout-divider"></div>
 
-    <div class="checkout-label">เลือกผู้จัดส่ง</div>
-    <div id="courier-options" class="courier-options"></div>
+    <div class="checkout-label">คนส่ง</div>
+    <!-- the courier is the app user saving the order; Owner/Admin may pick someone else -->
+    <div id="courier-self" class="courier-self"></div>
+    <select id="courier-select" class="text-input courier-select" hidden aria-label="บันทึกแทนคนส่ง"></select>
+    <button id="btn-confirm-order" class="btn-save">บันทึกออเดอร์</button>
     <button id="btn-cancel-courier" class="btn-cancel">ยกเลิก</button>
   </div>
 </div>
@@ -270,6 +273,16 @@
     <button id="btn-damage-result-list" class="btn-outline">ดูรายงานสินค้าเสียหาย</button>
     <button id="btn-damage-result-retry" class="btn-save" hidden>ลองส่งอีกครั้ง</button>
     <button id="btn-damage-result-close" class="btn-cancel">ปิด</button>
+  </div>
+</div>
+
+<!-- ================= MODAL: COURIER EARNINGS BREAKDOWN (ⓘ) ================= -->
+<div id="modal-earning" class="modal-overlay">
+  <div class="modal-box earning-box">
+    <div class="modal-title" id="earning-title">ค่าส่ง</div>
+    <div class="modal-sub" id="earning-sub"></div>
+    <div id="earning-body" class="earning-body"></div>
+    <button id="btn-earning-close" class="btn-cancel">ปิด</button>
   </div>
 </div>
 

@@ -15,6 +15,7 @@ function sheetObjs(name) {
   const [h, ...rows] = sh.data;
   return rows.filter(r => r.some(v => v !== '')).map(r => Object.fromEntries(h.map((k, i) => [k, r[i] === undefined ? '' : r[i]])));
 }
+const round2 = n => Math.round(n * 100) / 100;
 function stock(id) { return sheetObjs('Inventory').find(r => r.item_id === id).stock_qty; }
 function setCell(sheet, matchCol, matchVal, col, val) {
   const sh = main.getSheetByName(sheet);
@@ -136,9 +137,9 @@ const outRow = sheetObjs('DailyStats').find(x => x.date === today && x.dim === '
 ok(outRow.cost === outRow.revenue_costed, 'outsourced line counts as zero profit (cost = revenue)');
 
 console.log('9. courier earnings');
-ok(Array.isArray(get({ action: 'getCourierEarnings' }).earnings), 'earnings computed');
+ok(Array.isArray(get({ action: 'getCourierEarnings', client_id: 'CID-owner' }).earnings), 'earnings computed');
 const w0 = main.writes;
-ok(post({ action: 'resetCourierEarnings', courier: 'ไนซ์' }).ok, 'reset ok');
+ok(post({ action: 'resetCourierEarnings', client_id: 'CID-owner', courier: 'ไนซ์' }).ok, 'reset ok');
 ok(main.writes - w0 === 1, 'reset wrote the paid column in a single setValues');
 
 console.log('10. LineJs relay');
@@ -258,5 +259,59 @@ ok(r.ok && stock('a3') === 12, 'reject leaves stock alone');
 const decided = sheetObjs('Damaged').filter(x => x.report_id === r1.report_id);
 ok(decided.find(x => x.item_id === 'a5').status === 'บันทึกแล้ว' && decided.find(x => x.item_id === 'a3').status === 'ไม่อนุมัติ' && decided.every(x => x.approved_by === 'เจ้าของ'), 'statuses + approver recorded');
 ok(own('voidDamage', { damage_id: a5line.damage_id }).ok && stock('a5') === 10, 'cancelling an approved line gives the stock back');
+
+console.log('16. courier = app user, courier_name mapping, earnings ⓘ');
+ok(main.getSheetByName('Users').data[0].includes('courier_name'), 'setupV2 added Users.courier_name');
+post({ action: 'registerUser', client_id: 'CID-f1', name: 'F เอง' });
+post({ action: 'registerUser', client_id: 'CID-f2', name: 'F เอง' }); // same person, second phone
+setCell('Users', 'client_id', 'CID-f1', 'courier_name', 'เอฟ');
+setCell('Users', 'client_id', 'CID-f2', 'courier_name', 'เอฟ');
+// an old unpaid order under the old courier name "เอฟ"
+oldA.appendRow(['ORD-old-f', today + ' 08:00:00', 'shop_a', 'CID-x', 'x', '', '', '', '', JSON.stringify([{ item_id: 'a3', item_name: 'Ammarit 600ml', qty: 3, price: 40, line_total: 110 }]), 'x', 110, 'เอฟ', 'บันทึกแล้ว', '', 'U-old-f']);
+const ord = (cid, items, extra) => post(Object.assign({ action: 'submitOrder', store_id: 'shop_a', client_id: cid, customer_name: 'ลูกค้า', items, client_uid: 'U-' + Math.random() }, extra || {}));
+let ro = ord('CID-rider', [I('a5', 1)], { courier: 'เทพ' });
+ok(ro.ok && ro.courier === 'ไนซ์', 'rider order is credited to the rider; a courier sent by the phone is ignored');
+let row = sheetObjs('Orders_shop_a').find(x => x.order_id === ro.order_id);
+ok(row.courier === 'ไนซ์' && row.courier_client_id === 'CID-rider' && row.user_name === 'ไนซ์', 'order row stores courier name + courier_client_id from the user');
+ro = ord('CID-rider', [I('a5', 1)], { courier_client_id: 'CID-f1' });
+ok(ro.courier === 'ไนซ์', 'staff cannot record an order for someone else');
+ro = ord('CID-f2', [I('a1', 1)]);
+ok(ro.courier === 'เอฟ', 'courier_name maps "F เอง" to the old courier name "เอฟ"');
+ro = ord('CID-owner', [I('a5', 1)], { courier_client_id: 'CID-f1' });
+row = sheetObjs('Orders_shop_a').find(x => x.order_id === ro.order_id);
+ok(ro.courier === 'เอฟ' && row.courier_client_id === 'CID-f1' && row.user_name === 'เจ้าของ', 'owner records for F: courier เอฟ, saved by เจ้าของ');
+ro = ord('CID-owner', [I('a5', 1)]);
+ok(ro.courier === 'เจ้าของ', 'owner without a choice is the courier themself');
+ok(!ord('CID-owner', [I('a5', 1)], { courier_client_id: 'CID-ghost' }).ok, 'owner choosing an unknown user is refused');
+
+const eOwner = get({ action: 'getCourierEarnings', client_id: 'CID-owner' }).earnings;
+const eF = get({ action: 'getCourierEarnings', client_id: 'CID-f1' }).earnings;
+ok(eOwner.length >= 3 && eOwner.some(e => e.courier === 'เอฟ') && eOwner.some(e => e.courier === 'ไนซ์'), 'owner sees every courier');
+ok(eF.length === 1 && eF[0].courier === 'เอฟ', 'F sees only their own total (old + new orders under "เอฟ" together)');
+ok(get({ action: 'getCourierEarnings' }).earnings.length === 0, 'no client_id: nothing shown');
+
+const det = get({ action: 'getCourierEarningDetail', client_id: 'CID-f2', courier: 'เอฟ' });
+ok(det.ok && Math.abs(det.total - eF[0].total) < 0.01, `ⓘ breakdown total = panel total (${det.total})`);
+ok(det.orders.some(o => o.order_id === 'ORD-old-f') && det.orders.length === det.count, 'breakdown includes the old "เอฟ" order');
+ok(det.orders[0].timestamp >= det.orders[det.orders.length - 1].timestamp, 'newest order first');
+const sumOrders = det.orders.reduce((s, o) => s + o.commission, 0);
+ok(Math.abs(sumOrders - det.total) < 0.05, 'per-order commissions add up to the total');
+const oldF = det.orders.find(o => o.order_id === 'ORD-old-f').lines[0];
+ok(oldF.margin === round2(110 - costOf('a3') * 3) && oldF.commission === round2(oldF.margin * det.rate), 'line shows sale − cost = margin × rate');
+ok(!get({ action: 'getCourierEarningDetail', client_id: 'CID-f1', courier: 'ไนซ์' }).ok, 'F cannot open ไนซ์\'s breakdown');
+ok(get({ action: 'getCourierEarningDetail', client_id: 'CID-owner', courier: 'ไนซ์' }).ok, 'owner can open anyone\'s breakdown');
+const sing = ord('CID-rider', [I('a7', 1)]);
+const detN = get({ action: 'getCourierEarningDetail', client_id: 'CID-rider', courier: 'ไนซ์' });
+ok(detN.orders.find(o => o.order_id === sing.order_id).lines[0].skipped === 'no_cost', 'item without cost is listed as skipped (no_cost)');
+
+const bootOwner = get({ action: 'getBootstrap', client_id: 'CID-owner' });
+const bootF = get({ action: 'getBootstrap', client_id: 'CID-f1' });
+ok(bootOwner.courier_choices.filter(c => c.courier === 'เอฟ').length === 1, 'owner picker lists "เอฟ" once (two phones)');
+ok(bootF.courier_choices.length === 0 && bootF.my_courier === 'เอฟ', 'staff gets no picker, and knows their courier name');
+ok(!post({ action: 'resetCourierEarnings', client_id: 'CID-f1', courier: 'เอฟ' }).ok, 'staff cannot mark themselves paid');
+
+const multi = post({ action: 'reportDamage', client_id: 'CID-rider', store_id: 'shop_a', reasons: ['แตก / รั่ว', 'บุบ / ฉลากเสีย', 'แตก / รั่ว'], items: [{ item_id: 'a5', qty: 1 }], client_uid: 'R-multi' });
+ok(multi.ok && sheetObjs('Damaged').find(x => x.report_id === multi.report_id).reason === 'แตก / รั่ว, บุบ / ฉลากเสีย', 'several reasons stored as one text, duplicates dropped');
+ok(!post({ action: 'reportDamage', client_id: 'CID-rider', store_id: 'shop_a', reasons: [], items: [{ item_id: 'a5', qty: 1 }] }).ok, 'no reason ticked is refused');
 
 console.log(`\nALL ${passed} CHECKS PASSED`);

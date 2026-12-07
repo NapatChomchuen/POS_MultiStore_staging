@@ -85,6 +85,7 @@ const ORDERS_HEADERS = [
   'after_hours',     // TRUE = saved while the shop was closed (StoreHours / StoreHolidays)
   'outsourced',      // items bought from another shop because stock ran out (text)
   'stock_json',      // [{item_id, qty}] packs actually deducted — restored exactly on void
+  'courier_client_id', // app user who delivered it (courier = that user's courier name)
 ];
 
 // status values written into the Orders_* sheets
@@ -626,9 +627,14 @@ function setupV2() {
   ['stock_item_id', 'stock_per_unit', 'stock_qty', 'low_stock_alert'].forEach(h => addColumnIfMissing_(inv, h));
   linkPackItems_(inv);
 
+  // courier_name: what this app user is called as a courier (e.g. "F เอง" -> "เอฟ"),
+  // so old orders under the old courier names and new ones add up together.
+  // Blank = use the user's own name.
+  addColumnIfMissing_(ss.getSheetByName(SHEET_USERS), 'courier_name');
+
   ss.getSheets().forEach(sh => {
     if (sh.getName().indexOf(ORDERS_PREFIX) === 0) {
-      ['after_hours', 'outsourced', 'stock_json'].forEach(h => addColumnIfMissing_(sh, h));
+      ['after_hours', 'outsourced', 'stock_json', 'courier_client_id'].forEach(h => addColumnIfMissing_(sh, h));
     }
   });
 
@@ -1263,6 +1269,18 @@ function submitOrderV2_(ss, body) {
     let afterHours = false;
     try { afterHours = !storeOpenState_(readHours_(ss), body.store_id, now).open; } catch (err) { logError_('submitOrder/hours', err); }
 
+    // The courier is the app user saving the order. Only Owner/Admin may record
+    // an order for someone else (courier_client_id); what the phone sends as
+    // `courier` is ignored, so a rider can never credit an order to anyone else.
+    const saver = findUser_(ss, body.client_id);
+    let courierUser = saver;
+    if (saver && isOwner_(saver) && body.courier_client_id && String(body.courier_client_id) !== String(saver.client_id)) {
+      courierUser = findUser_(ss, body.courier_client_id);
+      if (!courierUser) return { ok: false, error: 'ไม่พบผู้ใช้ที่เลือกเป็นคนส่ง' };
+    }
+    const courierName = courierUser ? courierNameOf_(courierUser) : String(body.courier || '').trim();
+    const courierClientId = courierUser ? String(courierUser.client_id) : '';
+
     const customerFields = upsertCustomerIfNeeded_(ss, body);
     const dedList = Object.keys(plan.ded).map(k => ({ item_id: k, qty: plan.ded[k] }));
     const timestamp = nowIso_();
@@ -1272,11 +1290,12 @@ function submitOrderV2_(ss, body) {
       timestamp: timestamp,
       store_id: body.store_id,
       client_id: body.client_id,
-      user_name: body.user_name || '',
+      user_name: saver ? saver.name : (body.user_name || ''),
       items_json: JSON.stringify(itemsWithTotals),
       item_summary: summary,
       total: total,
-      courier: body.courier || '',
+      courier: courierName,
+      courier_client_id: courierClientId,
       status: ORDER_STATUS_SAVED,
       commission_paid: '',
       client_uid: body.client_uid || '',
@@ -1301,7 +1320,7 @@ function submitOrderV2_(ss, body) {
     }
 
     try {
-      const o = orderForStats_({ timestamp: timestamp, store_id: body.store_id, courier: body.courier, items_json: JSON.stringify(itemsWithTotals), after_hours: afterHours, outsourced: outsourcedText }, body.store_id);
+      const o = orderForStats_({ timestamp: timestamp, store_id: body.store_id, courier: courierName, items_json: JSON.stringify(itemsWithTotals), after_hours: afterHours, outsourced: outsourcedText }, body.store_id);
       o.date = t.ymd;
       o.hour = t.hour;
       upsertDaily_(ss, statDeltasForOrder_(o, costMap_(inv.rows), 1, false));
@@ -1309,10 +1328,12 @@ function submitOrderV2_(ss, body) {
       logError_('submitOrder/stats', err, { order_id: orderId });
     }
     invalidateDashboard_();
+    CacheService.getScriptCache().remove('earnings'); // the courier's unpaid total just changed
 
     return {
       ok: true, order_id: orderId, total: total, timestamp: timestamp, summary: summary,
       customer_name: customerFields.customer_name,
+      courier: courierName,
       after_hours: afterHours,
       outsourced_items: itemsWithTotals.filter(it => it.outsourced).map(it => `${it.item_name} x${it.qty}`),
       stock_after: stockAfter,
@@ -1370,6 +1391,7 @@ function voidOrderV2_(ss, body) {
       logError_('voidOrder/stats', err, { order_id: body.order_id });
     }
     invalidateDashboard_();
+    CacheService.getScriptCache().remove('earnings');
     return { ok: true };
   });
 }
@@ -1379,13 +1401,15 @@ function voidOrderV2_(ss, body) {
  *  orders are ever archived, so every unpaid order is still in Orders_shop_a. */
 const DEFAULT_COURIER_COMMISSION_RATE = 0.8;
 
-function computeCourierEarnings_(ss) {
+/** Every unpaid, non-voided shop_a order, with its commission worked out line by
+ *  line. The totals (computeCourierEarnings_) and the ⓘ breakdown
+ *  (getCourierEarningDetail_) both come from here, so they can never disagree. */
+function unpaidCommissionOrders_(ss) {
   const ordersSh = ss.getSheetByName(ORDERS_PREFIX + 'shop_a');
-  if (!ordersSh) return [];
-  const commissionRate = getSettingNumber_(ss, 'courier_commission_rate', DEFAULT_COURIER_COMMISSION_RATE);
+  if (!ordersSh) return { rate: 0, orders: [] };
+  const rate = getSettingNumber_(ss, 'courier_commission_rate', DEFAULT_COURIER_COMMISSION_RATE);
   const costById = costMap_(sheetToObjects_(ss.getSheetByName(SHEET_INVENTORY)));
-  const totals = {};
-
+  const out = [];
   sheetToObjects_(ordersSh).forEach(order => {
     if (isTrue_(order.commission_paid)) return;
     if (String(order.status || '').trim() === ORDER_STATUS_VOID) return;
@@ -1393,25 +1417,100 @@ function computeCourierEarnings_(ss) {
     if (!courier) return;
     let items;
     try { items = JSON.parse(order.items_json || '[]'); } catch (err) { return; }
-    let orderCommission = 0;
-    items.forEach(it => {
-      if (it.outsourced) return; // bought from another shop: no margin to share
-      const cost = costById[String(it.item_id)];
-      if (cost === undefined) return;
+    let commission = 0;
+    const lines = items.map(it => {
       const qty = Number(it.qty || 0);
       const lineTotal = it.line_total !== undefined ? Number(it.line_total) : Number(it.price || 0) * qty;
-      orderCommission += (lineTotal - cost * qty) * commissionRate;
+      const cost = costById[String(it.item_id)];
+      const line = { item_name: it.item_name, qty: qty, line_total: round2_(lineTotal), cost: null, margin: null, commission: 0, skipped: null };
+      if (it.outsourced) { line.skipped = 'outsourced'; return line; } // bought from another shop: no margin to share
+      if (cost === undefined) { line.skipped = 'no_cost'; return line; } // unknown cost: left out, not counted as 0 cost
+      line.cost = round2_(cost * qty);
+      line.margin = round2_(lineTotal - cost * qty);
+      const c = (lineTotal - cost * qty) * rate;
+      line.commission = round2_(c);
+      commission += c;
+      return line;
     });
-    totals[courier] = (totals[courier] || 0) + orderCommission;
+    out.push({
+      courier: courier, courier_client_id: String(order.courier_client_id || ''),
+      order_id: String(order.order_id), timestamp: formatTimestamp_(order.timestamp),
+      customer_name: String(order.customer_name || ''), total: Number(order.total || 0),
+      commission: commission, lines: lines,
+    });
   });
+  return { rate: rate, orders: out };
+}
 
+function computeCourierEarnings_(ss) {
+  const totals = {};
+  unpaidCommissionOrders_(ss).orders.forEach(o => (totals[o.courier] = (totals[o.courier] || 0) + o.commission));
   return Object.keys(totals)
     .map(name => ({ courier: name, total: Number(totals[name].toFixed(2)) }))
     .sort((a, b) => b.total - a.total);
 }
 
-/** Single setValues over the whole column (it used to write one cell at a time). */
+/** The name a user is credited under as a courier: Users.courier_name, else their name. */
+function courierNameOf_(user) {
+  return String((user && (String(user.courier_name || '').trim() || user.name)) || '').trim();
+}
+
+/** Owner/Admin see every courier; anyone else only the courier they are. */
+function earningsFor_(ss, clientId) {
+  const user = findUser_(ss, clientId);
+  if (!user) return [];
+  const all = earningsCached_(ss);
+  if (isOwner_(user)) return all;
+  const me = courierNameOf_(user);
+  return all.filter(e => e.courier === me);
+}
+
+/** ⓘ breakdown for one courier: which unpaid orders, and how much each paid. */
+function getCourierEarningDetail_(ss, p) {
+  const user = findUser_(ss, p.client_id);
+  if (!user) return { ok: false, error: 'ไม่พบผู้ใช้' };
+  const courier = String(p.courier || '').trim();
+  if (!isOwner_(user) && courier !== courierNameOf_(user)) {
+    return { ok: false, error: 'ดูได้เฉพาะค่าส่งของตัวเอง' };
+  }
+  const data = unpaidCommissionOrders_(ss);
+  const orders = data.orders.filter(o => o.courier === courier).reverse(); // newest first
+  const total = orders.reduce((s, o) => s + o.commission, 0);
+  return {
+    ok: true, courier: courier, rate: data.rate, total: Number(total.toFixed(2)), count: orders.length,
+    orders: orders.map(o => ({
+      order_id: o.order_id, timestamp: o.timestamp, customer_name: o.customer_name,
+      total: o.total, commission: round2_(o.commission), lines: o.lines,
+    })),
+  };
+}
+
+/** Courier names an Owner/Admin can record an order for (one entry per courier
+ *  name, so a person with two phones appears once). No photos, no permissions. */
+function courierChoices_(ss) {
+  const sh = ss.getSheetByName(SHEET_USERS);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const headers = headersOf_(sh);
+  const col = (n) => headers.indexOf(n);
+  const n = sh.getLastRow() - 1;
+  const read = (name) => (col(name) > -1 ? sh.getRange(2, col(name) + 1, n, 1).getValues().map(r => r[0]) : new Array(n).fill(''));
+  const ids = read('client_id'), names = read('name'), cnames = read('courier_name');
+  const seen = {};
+  const out = [];
+  ids.forEach((id, i) => {
+    if (!String(id || '').trim()) return;
+    const courier = String(cnames[i] || '').trim() || String(names[i] || '').trim();
+    if (!courier || seen[courier]) return;
+    seen[courier] = true;
+    out.push({ client_id: String(id), courier: courier });
+  });
+  return out.sort((a, b) => a.courier.localeCompare(b.courier, 'th'));
+}
+
+/** Single setValues over the whole column (it used to write one cell at a time).
+ *  Owner/Admin only: marking a courier as paid is the owner's call. */
 function resetCourierEarnings_(ss, body) {
+  if (!isOwner_(findUser_(ss, body.client_id))) return { ok: false, not_owner: true, error: 'เฉพาะเจ้าของร้านเท่านั้นที่กดจ่ายค่าส่งได้' };
   return withLock_(() => {
     const sh = ss.getSheetByName(ORDERS_PREFIX + 'shop_a');
     if (!sh) return { ok: false, error: 'ยังไม่มีออเดอร์ของร้านนี้' };
@@ -1547,10 +1646,14 @@ function buildBootstrap_(ss, clientId) {
   try { hours = readHours_(ss); } catch (err) { logError_('bootstrap/hours', err); }
   hours.holidays = hours.holidays.filter(h => h.date >= ymdOffset_(-1));
 
+  const user = clientId ? findUser_(ss, clientId) : null;
   return {
-    user: clientId ? findUser_(ss, clientId) : null,
+    user: user,
+    my_courier: user ? courierNameOf_(user) : '',
+    // Owner/Admin may record an order for another courier; nobody else gets the list
+    courier_choices: isOwner_(user) ? courierChoices_(ss) : [],
     stores: sheetToObjects_(ss.getSheetByName(SHEET_STORES)).filter(s => isTrue_(s.active)),
-    couriers: sheetToObjects_(ss.getSheetByName(SHEET_COURIERS)).filter(c => isTrue_(c.active)),
+    couriers: sheetToObjects_(ss.getSheetByName(SHEET_COURIERS)).filter(c => isTrue_(c.active)), // legacy, unused by v2 app
     inventory: inventory,
     customers: customersSh ? sheetToObjects_(customersSh) : [],
     hours: hours,
@@ -1792,6 +1895,14 @@ function ensureDamagedSheet_(ss) {
   return sh;
 }
 
+/** Several reasons can be ticked; they are stored as one text, e.g.
+ *  "แตก / รั่ว, บุบ / ฉลากเสีย". Accepts `reasons` (array) or `reason` (text). */
+function damageReasonText_(body) {
+  const list = Array.isArray(body.reasons) ? body.reasons : [body.reason];
+  const seen = {};
+  return list.map(r => String(r || '').trim()).filter(r => r && !seen[r] && (seen[r] = true)).join(', ').slice(0, 200);
+}
+
 function damageCost_(item, qty) {
   return item.cost_price === '' || item.cost_price === null || item.cost_price === undefined || isNaN(Number(item.cost_price))
     ? '' : round2_(Number(item.cost_price) * qty);
@@ -1820,10 +1931,10 @@ function recordDamage_(ss, body, user) {
     const qty = Number(body.qty);
     if (!(qty > 0)) return { ok: false, error: 'จำนวนต้องมากกว่า 0' };
     const damageId = 'DMG-' + new Date().getTime();
-    const taken = deductDamageStock_(ss, inv, item, qty, damageId, user.name, body.reason);
+    const taken = deductDamageStock_(ss, inv, item, qty, damageId, user.name, damageReasonText_(body));
     appendObjects_(ensureDamagedSheet_(ss), [{
       damage_id: damageId, timestamp: nowIso_(), store_id: String(item.store_id), item_id: String(item.item_id),
-      item_name: item.item_name, qty: qty, reason: String(body.reason || ''), note: String(body.note || ''),
+      item_name: item.item_name, qty: qty, reason: damageReasonText_(body), note: String(body.note || ''),
       cost_loss: damageCost_(item, qty), stock_deducted: taken.deducted, stock_item_id: taken.key, user_name: user.name,
       status: ORDER_STATUS_SAVED, client_id: String(body.client_id || ''), approved_by: user.name, approved_at: nowIso_(),
     }]);
@@ -1842,7 +1953,7 @@ function reportDamage_(ss, body) {
     .map(it => ({ item_id: String(it.item_id || ''), qty: Number(it.qty) }))
     .filter(it => it.item_id && it.qty > 0);
   if (!items.length) return { ok: false, error: 'เลือกสินค้าที่เสียหายอย่างน้อย 1 รายการ' };
-  const reason = String(body.reason || '').trim();
+  const reason = damageReasonText_(body);
   if (!reason) return { ok: false, error: 'เลือกสาเหตุก่อน' };
   let photo = '';
   if (body.photo_base64) {
@@ -2269,7 +2380,8 @@ function doGet(e) {
       return jsonOut_({ ok: true, couriers: sheetToObjects_(ss.getSheetByName(SHEET_COURIERS)).filter(c => isTrue_(c.active)) });
     }
     if (action === 'getUser') return jsonOut_({ ok: true, user: findUser_(ss, p.client_id) });
-    if (action === 'getCourierEarnings') return jsonOut_({ ok: true, earnings: earningsCached_(ss) });
+    if (action === 'getCourierEarnings') return jsonOut_({ ok: true, earnings: earningsFor_(ss, p.client_id) });
+    if (action === 'getCourierEarningDetail') return jsonOut_(getCourierEarningDetail_(ss, p));
     if (action === 'getCustomers') return jsonOut_({ ok: true, customers: sheetToObjects_(ss.getSheetByName(SHEET_CUSTOMERS)) });
     if (action === 'getOrders') {
       if (!p.store_id) return jsonOut_({ ok: false, error: 'missing store_id' });

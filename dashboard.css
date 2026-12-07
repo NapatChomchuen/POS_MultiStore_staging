@@ -384,6 +384,14 @@ textarea.input { min-height: 120px; resize: vertical; }
   background: var(--surface-2); border-radius: 10px; padding: 10px 12px; font-size: 14px;
 }
 
+/* ⓘ button + courier earnings breakdown */
+.info-btn {
+  width: 22px; height: 22px; margin-left: 4px; padding: 0; vertical-align: middle;
+  border: 1.5px solid var(--brand); border-radius: 50%; background: var(--surface);
+  color: var(--brand-ink); font: italic 800 12px/1 Georgia, "Times New Roman", serif; cursor: pointer;
+}
+.earning-box { max-height: 60vh; overflow-y: auto; }
+
 /* staff damage report photo */
 .photo-box { display: flex; justify-content: center; align-items: center; min-height: 120px; margin-bottom: 8px; }
 .photo-box img { max-width: 100%; max-height: 60vh; border-radius: 10px; }
