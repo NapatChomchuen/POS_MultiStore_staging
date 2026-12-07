@@ -148,10 +148,11 @@ function apiPost(action, payload, opts) {
 /* ---------------- loading ---------------- */
 function setUpdated() {
   const el = document.getElementById('dash-updated');
+  document.getElementById('btn-refresh').classList.toggle('spinning', state.loading);
+  document.body.classList.toggle('is-loading', !!state.loading);
   if (!state.data) { el.textContent = state.loading ? 'กำลังโหลด...' : ''; return; }
   const at = state.data.server_now || state.data.generated_at || '';
   el.textContent = 'Dashboard · ' + (state.loading ? 'กำลังอัปเดต... · ' : '') + 'ข้อมูลเมื่อ ' + at.slice(11, 16) + ' น.' + (at.slice(0, 10) !== bangkokNow().ymd ? ' (' + at.slice(0, 10) + ')' : '');
-  document.getElementById('btn-refresh').classList.toggle('spinning', state.loading);
 }
 
 function applyData(data) {
@@ -711,7 +712,7 @@ function renderDamage() {
 
 /** ⓘ which unpaid orders make up a courier's commission, line by line. */
 async function showEarningDetail(courier) {
-  openModal('ค่าส่ง · ' + courier, `<div id="earning-box" class="earning-box"><span class="muted">กำลังโหลด...</span></div>`, null);
+  openModal('ค่าส่ง · ' + courier, `<div id="earning-box" class="earning-box"><span class="loading-label"><span class="spinner"></span>กำลังโหลด...</span></div>`, null);
   document.querySelector('#modal-form [type=submit]').hidden = true;
   document.querySelector('#modal-form [data-act="modal-close"]').textContent = 'ปิด';
   const box = () => document.getElementById('earning-box');
@@ -737,7 +738,7 @@ async function showEarningDetail(courier) {
 /** Photos are fetched one at a time (each is tens of KB) and kept for the visit. */
 const photoCache = {};
 async function showDamagePhoto(damageId) {
-  openModal('รูปสินค้าเสียหาย', `<div class="photo-box" id="photo-box"><span class="muted">กำลังโหลดรูป...</span></div>`, null);
+  openModal('รูปสินค้าเสียหาย', `<div class="photo-box" id="photo-box"><span class="loading-label"><span class="spinner"></span>กำลังโหลดรูป...</span></div>`, null);
   document.querySelector('#modal-form [type=submit]').hidden = true;
   document.querySelector('#modal-form [data-act="modal-close"]').textContent = 'ปิด';
   try {

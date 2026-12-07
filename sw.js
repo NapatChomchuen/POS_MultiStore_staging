@@ -11,7 +11,7 @@
 //
 // Bump it as well after running tools/optimize-images.py, since the product
 // photos below are part of the cached shell now.
-const CACHE_NAME = 'pos-v2-17'; // v2: dashboard, stock, store hours. Bump on every change (pos-v2-2, ...)
+const CACHE_NAME = 'pos-v2-18'; // v2: dashboard, stock, store hours. Bump on every change (pos-v2-2, ...)
 
 // Files the app cannot work without — if any of these fail to cache, this
 // version of the service worker is broken and must not install.

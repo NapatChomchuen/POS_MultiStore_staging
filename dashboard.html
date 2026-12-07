@@ -43,7 +43,15 @@
 </aside>
 
 <main id="main" class="main">
-  <div class="empty-state">กำลังโหลดข้อมูล...</div>
+  <!-- shown until the first data arrives: a skeleton of the overview page -->
+  <div class="skeleton-page" aria-busy="true" aria-label="กำลังโหลดข้อมูล">
+    <div class="loading-label"><span class="spinner"></span>กำลังโหลดข้อมูล...</div>
+    <div class="sk-row"><i class="sk sk-chip"></i><i class="sk sk-chip"></i><i class="sk sk-chip"></i></div>
+    <div class="sk-row"><i class="sk sk-chip"></i><i class="sk sk-chip"></i><i class="sk sk-chip"></i><i class="sk sk-chip"></i></div>
+    <div class="grid grid-2"><i class="sk sk-card"></i><i class="sk sk-card"></i></div>
+    <div class="grid grid-2 grid-kpi"><i class="sk sk-kpi"></i><i class="sk sk-kpi"></i><i class="sk sk-kpi"></i><i class="sk sk-kpi"></i></div>
+    <i class="sk sk-chart"></i>
+  </div>
 </main>
 
 <!-- one modal, filled by dashboard.js for each form -->
