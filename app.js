@@ -1662,9 +1662,8 @@ async function showEarningDetail(courier) {
   try {
     const res = await apiGet('getCourierEarningDetail', { client_id: state.clientId, courier });
     if (!res.ok) throw new Error(res.error || 'โหลดไม่สำเร็จ');
-    const pct = Math.round(res.rate * 100);
-    document.getElementById('earning-sub').textContent =
-      `ค้างจ่าย ${fmtBaht(res.total)} บาท จาก ${res.count} ออเดอร์ (ตั้งแต่จ่ายครั้งล่าสุด) · ค่าส่ง ${pct}% ของกำไร`;
+    // riders see which orders and how much each paid — not the sale/cost maths
+    document.getElementById('earning-sub').textContent = '';
     document.getElementById('earning-body').innerHTML = res.orders.map(o => `
       <div class="earning-order">
         <div class="earning-order-head">
@@ -1674,8 +1673,7 @@ async function showEarningDetail(courier) {
         ${o.lines.map(l => `
           <div class="earning-line">
             <span>${escapeHtml(l.item_name)} ×${escapeHtml(String(l.qty))}</span>
-            <span class="muted">${l.skipped ? SKIP_LABEL[l.skipped] || 'ไม่นับ'
-              : `ขาย ${fmtBaht(l.line_total)} − ทุน ${fmtBaht(l.cost)} = ${fmtBaht(l.margin)} × ${pct}%`}</span>
+            ${l.skipped ? `<span class="muted">${SKIP_LABEL[l.skipped] || 'ไม่นับ'}</span>` : ''}
           </div>`).join('')}
       </div>`).join('') || '<div class="history-empty">ไม่มีออเดอร์ค้างจ่าย</div>';
   } catch (err) {

@@ -789,3 +789,5 @@ html, body {
 .photo-view-wrap { display: flex; justify-content: center; margin-bottom: 8px; }
 .photo-view-wrap img { max-width: 100%; max-height: 60vh; border-radius: 10px; }
 .photo-view-wrap img:not([src]) { display: none; }
+
+#earning-sub:empty { display: none; }
