@@ -90,7 +90,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .small { font-size: 12.5px; }
 [hidden] { display: none !important; }
 
-/* ---------- header + tabs ---------- */
+/* ---------- header + drawer ---------- */
 .dash-header {
   position: sticky; top: 0; z-index: 20;
   display: flex; align-items: center; gap: 10px;
@@ -112,26 +112,43 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .icon-btn.spinning { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.tabs {
-  position: sticky; top: calc(60px + env(safe-area-inset-top)); z-index: 19;
-  display: flex; gap: 6px; overflow-x: auto;
-  padding: 8px 16px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
-  scrollbar-width: none;
+/* side drawer (same shape as the POS app's ☰ menu) */
+.drawer-overlay { position: fixed; inset: 0; z-index: 900; background: rgba(20, 16, 50, 0.45); }
+.drawer {
+  position: fixed; top: 0; bottom: 0; left: 0; z-index: 901;
+  width: min(300px, 84vw);
+  display: flex; flex-direction: column;
+  background: var(--surface); color: var(--text);
+  box-shadow: 4px 0 24px rgba(0, 0, 0, 0.25);
+  transform: translateX(-105%);
+  transition: transform 0.22s ease;
+  padding: calc(16px + env(safe-area-inset-top)) 0 calc(12px + env(safe-area-inset-bottom));
 }
-.tabs::-webkit-scrollbar { display: none; }
-.tab {
-  flex: none;
-  padding: 7px 12px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text-2);
-  font-size: 14px; font-weight: 600; cursor: pointer;
-  white-space: nowrap;
+.drawer.open { transform: translateX(0); }
+@media (prefers-reduced-motion: reduce) { .drawer { transition: none; } }
+.drawer-head { display: flex; align-items: center; gap: 12px; padding: 0 16px 16px; border-bottom: 1px solid var(--border); }
+.drawer-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.drawer-who b { font-size: 16px; }
+.drawer-who span { font-size: 12.5px; color: var(--muted); }
+.drawer-close { border: none; background: none; font-size: 18px; color: var(--muted); cursor: pointer; padding: 6px; }
+.drawer-nav { display: flex; flex-direction: column; padding: 8px; overflow-y: auto; }
+.drawer-nav button, .drawer-link {
+  display: flex; align-items: center; gap: 12px;
+  width: 100%; padding: 13px 12px;
+  border: none; border-radius: 10px; background: none;
+  font-family: inherit; font-size: 15px; font-weight: 700; color: var(--text);
+  text-align: left; text-decoration: none; cursor: pointer;
 }
-.tab.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+.drawer-nav button span, .drawer-link span { width: 24px; text-align: center; font-size: 18px; }
+.drawer-nav button:active, .drawer-link:active { background: var(--surface-2); }
+.drawer-nav button.current { background: var(--surface-2); color: var(--brand-ink); }
+.drawer-badge {
+  margin-left: auto; min-width: 22px; padding: 1px 7px;
+  border-radius: 999px; background: var(--critical); color: #fff;
+  font-style: normal; font-size: 12px; text-align: center;
+}
+.drawer-sep { height: 1px; background: var(--border); margin: 6px 4px; }
+.drawer-foot { margin-top: auto; padding: 8px 20px 0; font-size: 11.5px; color: var(--muted); }
 
 .main { max-width: 1080px; margin: 0 auto; padding: 12px 16px 48px; }
 .empty-state { padding: 40px 12px; text-align: center; color: var(--muted); }

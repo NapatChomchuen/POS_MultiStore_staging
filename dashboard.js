@@ -375,10 +375,36 @@ function orderFlags(o) {
   return out.length ? `<div class="flags">${out.join('')}</div>` : '';
 }
 
+/* ---------------- side drawer (☰): the dashboard's sections ---------------- */
+const TAB_TITLE = { overview: 'ภาพรวม', stock: 'สต็อก', damage: 'ของเสียหาย', hours: 'เวลาเปิด-ปิด', linejs: 'LineJs', system: 'ระบบ' };
+
+function updateDrawer() {
+  document.getElementById('dash-section').textContent = 'Dashboard · ' + (TAB_TITLE[state.tab] || TAB_TITLE.overview);
+  document.querySelectorAll('#drawer-nav [data-tab]').forEach(b => b.classList.toggle('current', b.dataset.tab === state.tab));
+  const pending = state.data ? (state.data.damaged || []).filter(x => x.status === 'รอตรวจ').length : 0;
+  const badge = document.getElementById('badge-damage');
+  badge.hidden = !pending;
+  badge.textContent = pending;
+}
+
+function openDrawer() {
+  document.getElementById('drawer-overlay').hidden = false;
+  const d = document.getElementById('drawer');
+  d.classList.add('open');
+  d.setAttribute('aria-hidden', 'false');
+}
+
+function closeDrawer() {
+  document.getElementById('drawer-overlay').hidden = true;
+  const d = document.getElementById('drawer');
+  d.classList.remove('open');
+  d.setAttribute('aria-hidden', 'true');
+}
+
 /* ---------------- render: main switch ---------------- */
 function render() {
   setUpdated();
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === state.tab));
+  updateDrawer();
   if (!state.data) return;
   const main = document.getElementById('main');
   const views = { overview: renderOverview, stock: renderStock, damage: renderDamage, hours: renderHours, linejs: renderLineJs, system: renderSystem };
@@ -1107,9 +1133,14 @@ function readHoursForm(storeId) {
 
 /* ---------------- events ---------------- */
 function bindEvents() {
-  document.getElementById('tabs').addEventListener('click', e => {
-    const tab = e.target.closest('.tab');
+  document.getElementById('btn-menu').addEventListener('click', openDrawer);
+  document.getElementById('btn-drawer-close').addEventListener('click', closeDrawer);
+  document.getElementById('drawer-overlay').addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+  document.getElementById('drawer-nav').addEventListener('click', e => {
+    const tab = e.target.closest('[data-tab]');
     if (!tab) return;
+    closeDrawer();
     state.tab = tab.dataset.tab;
     window.scrollTo(0, 0);
     render();

@@ -13,22 +13,34 @@
 <body>
 
 <header class="dash-header">
+  <button class="icon-btn" id="btn-menu" title="เมนู" aria-label="เปิดเมนู">☰</button>
   <a class="icon-btn" href="index.html" title="กลับไปหน้าบันทึกออเดอร์" aria-label="กลับ">←</a>
   <div class="dash-title">
-    <h1>Dashboard ร้าน</h1>
+    <h1 id="dash-section">Dashboard ร้าน</h1>
     <div class="dash-updated" id="dash-updated">กำลังโหลด...</div>
   </div>
   <button class="icon-btn" id="btn-refresh" title="โหลดข้อมูลล่าสุด" aria-label="โหลดใหม่">⟳</button>
 </header>
 
-<nav class="tabs" id="tabs" role="tablist">
-  <button class="tab active" data-tab="overview" role="tab">📊 ภาพรวม</button>
-  <button class="tab" data-tab="stock" role="tab">📦 สต็อก</button>
-  <button class="tab" data-tab="damage" role="tab">💥 ของเสียหาย</button>
-  <button class="tab" data-tab="hours" role="tab">🕗 เวลาเปิด-ปิด</button>
-  <button class="tab" data-tab="linejs" role="tab">📣 LineJs</button>
-  <button class="tab" data-tab="system" role="tab">🛠 ระบบ</button>
-</nav>
+<!-- side drawer: the dashboard's sections (was a row of tabs) -->
+<div class="drawer-overlay" id="drawer-overlay" hidden></div>
+<aside class="drawer" id="drawer" aria-hidden="true" aria-label="เมนู Dashboard">
+  <div class="drawer-head">
+    <div class="drawer-who"><b>📊 Dashboard ร้าน</b><span>สำหรับเจ้าของร้าน</span></div>
+    <button type="button" class="drawer-close" id="btn-drawer-close" aria-label="ปิดเมนู">✕</button>
+  </div>
+  <nav class="drawer-nav" id="drawer-nav">
+    <button type="button" data-tab="overview"><span>📊</span>ภาพรวม</button>
+    <button type="button" data-tab="stock"><span>📦</span>สต็อก</button>
+    <button type="button" data-tab="damage"><span>💥</span>ของเสียหาย<em class="drawer-badge" id="badge-damage" hidden></em></button>
+    <button type="button" data-tab="hours"><span>🕗</span>เวลาเปิด-ปิด</button>
+    <button type="button" data-tab="linejs"><span>📣</span>LineJs</button>
+    <button type="button" data-tab="system"><span>🛠</span>ระบบ</button>
+    <div class="drawer-sep"></div>
+    <a class="drawer-link" href="index.html"><span>🛒</span>กลับไปหน้าบันทึกออเดอร์</a>
+  </nav>
+  <div class="drawer-foot">POS Multi-Store v2</div>
+</aside>
 
 <main id="main" class="main">
   <div class="empty-state">กำลังโหลดข้อมูล...</div>
