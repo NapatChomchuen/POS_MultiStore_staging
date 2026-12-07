@@ -118,6 +118,20 @@ function showToast(msg) {
 }
 
 /* ---------------- Page routing ---------------- */
+/** History and the damage pages can be opened from the home page (☰) or from
+ *  the order page; ← goes back to whichever one the user came from. */
+function rememberBack() {
+  const cur = (document.querySelector('.page.active') || {}).id;
+  if (cur === 'page-login' || cur === 'page-order') state.backTo = cur;
+}
+
+function goBack() {
+  const to = state.backTo || 'page-order';
+  showPage(to);
+  if (to === 'page-login') loadCourierEarnings(); // same refresh as the order page's ←
+  window.scrollTo(0, 0);
+}
+
 function showPage(id) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.getElementById(id).classList.add('active');
@@ -1006,6 +1020,7 @@ function escapeHtml(str) {
  *  the courier commission.
  * ================================================================ */
 async function openHistory() {
+  rememberBack();
   if (!state.currentStore) return;
   document.getElementById('history-store-name').textContent = 'ประวัติ · ' + state.currentStore.name;
   showPage('page-history');
@@ -1170,7 +1185,7 @@ function bindEvents() {
 
   // ----- order history -----
   document.getElementById('btn-history').addEventListener('click', openHistory);
-  document.getElementById('btn-history-back').addEventListener('click', () => showPage('page-order'));
+  document.getElementById('btn-history-back').addEventListener('click', goBack);
   document.getElementById('btn-history-refresh').addEventListener('click', loadOrders);
 
   document.querySelector('.history-toggle').addEventListener('click', (e) => {
@@ -1308,6 +1323,7 @@ function navTo(target) {
   closeDrawer();
   if (target === 'stores') { showPage('page-login'); loadCourierEarnings(); return; }
   if (target === 'dashboard') { window.location.href = 'dashboard.html'; return; }
+  if (target === 'back') { goBack(); return; }
   if (!state.currentStore) { askStoreThen(target); return; }
   if (target === 'order') showPage('page-order');
   else if (target === 'history') openHistory();
@@ -1341,6 +1357,7 @@ function damageItems() {
 }
 
 function openDamage() {
+  rememberBack();
   document.getElementById('damage-store-name').textContent = 'แจ้งเสียหาย · ' + state.currentStore.name;
   showPage('page-damage');
   renderDamageGrid();
@@ -1503,6 +1520,7 @@ function showDamageResult(ok, res, payload) {
  *  DAMAGED GOODS REPORT (list)
  * ================================================================ */
 function openDamageReport() {
+  rememberBack();
   document.getElementById('damage-report-store-name').textContent = 'รายงานเสียหาย · ' + state.currentStore.name;
   showPage('page-damage-report');
   loadDamageReports();
