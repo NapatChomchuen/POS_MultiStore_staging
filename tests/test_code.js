@@ -267,7 +267,7 @@ post({ action: 'registerUser', client_id: 'CID-f2', name: 'F เอง' }); // s
 setCell('Users', 'client_id', 'CID-f1', 'courier_name', 'เอฟ');
 setCell('Users', 'client_id', 'CID-f2', 'courier_name', 'เอฟ');
 // an old unpaid order under the old courier name "เอฟ"
-oldA.appendRow(['ORD-old-f', today + ' 08:00:00', 'shop_a', 'CID-x', 'x', '', '', '', '', JSON.stringify([{ item_id: 'a3', item_name: 'Ammarit 600ml', qty: 3, price: 40, line_total: 110 }]), 'x', 110, 'เอฟ', 'บันทึกแล้ว', '', 'U-old-f']);
+oldA.appendRow(['ORD-old-f', today + ' 00:00:00', 'shop_a', 'CID-x', 'x', '', '', '', '', JSON.stringify([{ item_id: 'a3', item_name: 'Ammarit 600ml', qty: 3, price: 40, line_total: 110 }]), 'x', 110, 'เอฟ', 'บันทึกแล้ว', '', 'U-old-f']);
 const ord = (cid, items, extra) => post(Object.assign({ action: 'submitOrder', store_id: 'shop_a', client_id: cid, customer_name: 'ลูกค้า', items, client_uid: 'U-' + Math.random() }, extra || {}));
 let ro = ord('CID-rider', [I('a5', 1)], { courier: 'เทพ' });
 ok(ro.ok && ro.courier === 'ไนซ์', 'rider order is credited to the rider; a courier sent by the phone is ignored');
