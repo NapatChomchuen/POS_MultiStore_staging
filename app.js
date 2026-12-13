@@ -952,7 +952,10 @@ function clearPickedCustomer() {
  * attached to it. */
 function readCustomerFormState() {
   const name = document.getElementById('customer-search').value.trim();
-  if (!name) return { valid: false };
+  if (!name) {
+    // customer name is optional: a blank one is saved as a walk-in order
+    return { valid: true, fields: { customer_id: '', customer_name: '', customer_phone: '', customer_address: '', customer_note: '', save_customer: false } };
+  }
 
   if (state.pendingCustomer) {
     const c = state.pendingCustomer;
@@ -1141,6 +1144,8 @@ function showResultModal(ok, res, payload) {
   icon.innerHTML = ok ? ic('check') : ic('x');
   icon.className = 'result-icon ' + (ok ? 'ok' : 'fail');
   retryBtn.hidden = ok;
+  // after a failure "Try again" is the main button, so Close steps back to a link
+  document.getElementById('btn-result-close').className = ok ? 'btn-close-main' : 'btn-cancel';
 
   if (ok) {
     title.textContent = res.duplicate ? 'Order already saved' : 'Order saved';
@@ -1755,7 +1760,8 @@ async function handleDamagePhoto(file) {
  * Chrome/Edge on Windows ignore the camera hint on <input type="file"> and only
  * show the file picker, so on the shop tablet (and computers) the photo is taken
  * here with getUserMedia. The shot goes through the same shrink step as a file. */
-const camera = { stream: null, facing: 'environment', blob: null, url: '' };
+const camera = { stream: null, deviceId: localStorage.getItem('pos_camera_id') || '', blob: null, url: '' };
+const REAR_CAM = /back|rear|environment|world|หลัง/i;
 
 function useInAppCamera() {
   const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
@@ -1785,10 +1791,7 @@ async function startCamera() {
   stopCameraStream();
   cameraView('loading', 'Starting camera...');
   try {
-    camera.stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: camera.facing }, width: { ideal: 1280 }, height: { ideal: 960 } },
-      audio: false
-    });
+    camera.stream = await openCameraStream(camera.deviceId);
   } catch (err) {
     // no permission or no camera: fall back to picking a file
     closeCamera();
@@ -1798,15 +1801,55 @@ async function startCamera() {
     document.getElementById('input-damage-photo').click();
     return;
   }
+  // Windows tablets ignore facingMode, so cameras are told apart by their names
+  // (only readable once permission is granted): the first time, move to the rear one.
+  let cams = [];
+  try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); } catch (e) { /* none listed */ }
+  camera.cams = cams;
+  if (!camera.deviceId && cams.length > 1) {
+    const rear = cams.find(c => REAR_CAM.test(c.label));
+    if (rear && rear.deviceId !== currentCameraId()) {
+      stopCameraStream();
+      try { camera.stream = await openCameraStream(rear.deviceId); camera.deviceId = rear.deviceId; } catch (e) { camera.stream = await openCameraStream(''); }
+    }
+  }
   const video = document.getElementById('camera-video');
   video.srcObject = camera.stream;
   try { await video.play(); } catch (e) { /* autoplay attribute covers it */ }
   cameraView('live');
-  // a switch button only makes sense with two or more cameras
-  try {
-    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
-    document.getElementById('btn-camera-switch').hidden = cams.length < 2;
-  } catch (e) { /* keep it hidden */ }
+  document.getElementById('btn-camera-switch').hidden = cams.length < 2;
+}
+
+function openCameraStream(deviceId) {
+  const size = { width: { ideal: 1280 }, height: { ideal: 960 } };
+  const video = deviceId
+    ? Object.assign({ deviceId: { exact: deviceId } }, size)
+    : Object.assign({ facingMode: { ideal: 'environment' } }, size);
+  return navigator.mediaDevices.getUserMedia({ video, audio: false }).catch(err => {
+    // a remembered camera that is gone (unplugged, new id): forget it and take any
+    if (deviceId && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError')) {
+      camera.deviceId = '';
+      localStorage.removeItem('pos_camera_id');
+      return navigator.mediaDevices.getUserMedia({ video: Object.assign({ facingMode: { ideal: 'environment' } }, size), audio: false });
+    }
+    throw err;
+  });
+}
+
+function currentCameraId() {
+  const track = camera.stream && camera.stream.getVideoTracks()[0];
+  return (track && track.getSettings && track.getSettings().deviceId) || '';
+}
+
+/** Next camera in the list; the choice is remembered on this device. */
+function switchCamera() {
+  const cams = camera.cams || [];
+  if (cams.length < 2) return;
+  const cur = currentCameraId() || camera.deviceId;
+  const i = cams.findIndex(c => c.deviceId === cur);
+  camera.deviceId = cams[(i + 1) % cams.length].deviceId;
+  localStorage.setItem('pos_camera_id', camera.deviceId);
+  startCamera();
 }
 
 function openCamera() {
@@ -2065,10 +2108,7 @@ function bindDrawerAndDamage() {
   document.getElementById('btn-camera-retake').addEventListener('click', () => startCamera());
   document.getElementById('btn-camera-use').addEventListener('click', useCameraShot);
   document.getElementById('btn-camera-cancel').addEventListener('click', closeCamera);
-  document.getElementById('btn-camera-switch').addEventListener('click', () => {
-    camera.facing = camera.facing === 'environment' ? 'user' : 'environment';
-    startCamera();
-  });
+  document.getElementById('btn-camera-switch').addEventListener('click', switchCamera);
   document.getElementById('btn-camera-file').addEventListener('click', () => {
     closeCamera();
     document.getElementById('input-damage-photo').click();

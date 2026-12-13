@@ -169,9 +169,10 @@
     <div class="modal-title" id="result-title">Order saved</div>
     <div class="modal-sub" id="result-sub"></div>
     <div class="result-detail" id="result-detail"></div>
-    <button id="btn-result-history" class="btn-outline">View order history</button>
+    <!-- staff nearly always just close: Close is the big button, history a link -->
     <button id="btn-result-retry" class="btn-save" hidden>Try again</button>
-    <button id="btn-result-close" class="btn-cancel">Close</button>
+    <button id="btn-result-close" class="btn-close-main">Close</button>
+    <button id="btn-result-history" class="btn-cancel btn-link-green">View order history</button>
   </div>
 </div>
 
@@ -183,7 +184,7 @@
 
     <!-- Customer section: required name, auto-fill if found, optional new-customer fields -->
     <div class="checkout-section">
-      <div class="checkout-label">Customer <span class="required-star">*</span></div>
+      <div class="checkout-label">Customer <span class="muted">(optional)</span></div>
       <input id="customer-search" class="text-input" type="text" placeholder="Customer name or phone" autocomplete="off">
       <div id="customer-suggestions" class="customer-suggestions" hidden></div>
 

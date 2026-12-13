@@ -323,6 +323,13 @@ html, body {
   z-index: 50;
 }
 .modal-overlay.active { display: flex; }
+.btn-close-main {
+  display: block; width: 100%; margin: 4px 0 4px; padding: 14px;
+  background: var(--green); color: #fff; border: none; border-radius: 12px;
+  font: inherit; font-size: 16px; font-weight: 800; cursor: pointer;
+}
+.btn-close-main:active { background: var(--green-dark); }
+.btn-link-green { color: var(--green-dark); font-weight: 700; }
 
 /* in-app camera (shop tablet / computers) */
 .camera-box { max-width: 640px; text-align: center; }
