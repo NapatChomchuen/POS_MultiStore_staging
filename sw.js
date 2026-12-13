@@ -11,7 +11,7 @@
 //
 // Bump it as well after running tools/optimize-images.py, since the product
 // photos below are part of the cached shell now.
-const CACHE_NAME = 'pos-v2-24'; // v2: dashboard, stock, store hours. Bump on every change (pos-v2-2, ...)
+const CACHE_NAME = 'pos-v2-25'; // v2: dashboard, stock, store hours. Bump on every change (pos-v2-2, ...)
 
 // Files the app cannot work without — if any of these fail to cache, this
 // version of the service worker is broken and must not install.
@@ -81,7 +81,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== 'pos-fonts').map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -96,6 +96,18 @@ self.addEventListener('fetch', (event) => {
   // does NOT contain the substring "script.google.com", so checking only the
   // first one would have let the redirected response through this handler.
   if (url.hostname === 'script.google.com' || url.hostname === 'script.googleusercontent.com') return;
+
+  // Inter / Noto Sans Thai from Google Fonts: keep a copy after the first load
+  // so the app still looks right offline (fonts never change at a given URL).
+  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
+    event.respondWith(
+      caches.open('pos-fonts').then(c => c.match(event.request).then(hit => hit || fetch(event.request).then(res => {
+        if (res.ok || res.type === 'opaque') c.put(event.request, res.clone());
+        return res;
+      })))
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request).then((cached) => cached || fetch(event.request))

@@ -1,13 +1,13 @@
 {
   "name": "POS Multi-Store v2",
   "short_name": "POS v2",
-  "description": "ระบบบันทึกออเดอร์หลายร้านค้า",
+  "description": "Multi-store order recording",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#ffffff",
-  "theme_color": "#8B7FD6",
+  "theme_color": "#09AA29",
   "icons": [
     {
       "src": "icons/icon-192.png",
