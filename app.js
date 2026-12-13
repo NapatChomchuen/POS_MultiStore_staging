@@ -302,7 +302,7 @@ function renderCourierEarnings(earnings) {
     <div class="courier-earnings-line">
       <span class="courier-earnings-name">${escapeHtml(e.courier)}</span>
       <span class="courier-earnings-amt">฿${e.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-      <button class="courier-info-btn" data-info="${escapeHtml(e.courier)}" aria-label="How ${escapeHtml(e.courier)} earnings add up">${ic('info')}</button>
+      <button class="courier-info-btn" data-info="${escapeHtml(e.courier)}" aria-label="How ${escapeHtml(e.courier)} earnings add up">i</button>
       ${owner ? `<button class="courier-reset-btn" data-courier="${escapeHtml(e.courier)}">Mark paid</button>` : ''}
     </div>
   `).join('');
