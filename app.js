@@ -542,7 +542,7 @@ function renderCategoryTabs() {
     `<button type="button" class="category-tab${state.activeCategory === id ? ' active' : ''}" data-cat="${escapeHtml(id)}">
       <span class="cat-icon">${ic(id === 'all' ? 'grid' : 'droplet')}</span>
       <span class="cat-name">${escapeHtml(label)}</span>
-      <span class="cat-count">${count(id)} items</span>
+      <span class="cat-count">${count(id)} ${count(id) === 1 ? 'item' : 'items'}</span>
     </button>`).join('');
 }
 
@@ -594,7 +594,7 @@ function renderProductGrid() {
         <div class="product-qty-badge">0</div>
       </div>
       <div class="product-name">${item.item_name}</div>
-      <div class="product-price">${item.price}.-</div>
+      <div class="product-price">฿${item.price}</div>
       ${stock ? `<div class="product-stock${stock === 'Out of stock' ? ' out' : ''}">${stock}</div>` : ''}
       <div class="product-stepper">
         <button class="stepper-btn" data-action="dec" data-id="${item.item_id}">−</button>
@@ -702,8 +702,7 @@ function renderSummary() {
         <span class="bill-unit">฿${escapeHtml(String(it.price))} <span class="muted">× ${it.qty}</span></span>
       </span>
       <span class="bill-right">
-        <button type="button" class="sum-del" data-sum="del" data-id="${id}" aria-label="Remove">${ic('trash')}</button>
-        <span class="summary-line-amt">฿${lineTotals[i]}</span>
+        <span class="bill-top"><span class="summary-line-amt">฿${lineTotals[i]}</span><button type="button" class="sum-del" data-sum="del" data-id="${id}" aria-label="Remove">${ic('trash')}</button></span>
         <span class="summary-line-ctrl">
           <button type="button" class="sum-btn" data-sum="dec" data-id="${id}" aria-label="Less">${ic('minus')}</button>
           <b class="sum-qty">${it.qty}</b>
@@ -1276,7 +1275,7 @@ function renderHistory() {
     const lines = (o.items || []).map(it => `
       <div class="history-item-line">
         <span>${escapeHtml(it.item_name)} x${escapeHtml(String(it.qty))}</span>
-        <span>${escapeHtml(String(it.line_total !== undefined ? it.line_total : (Number(it.price || 0) * Number(it.qty || 0))))}.-</span>
+        <span>฿${escapeHtml(String(it.line_total !== undefined ? it.line_total : (Number(it.price || 0) * Number(it.qty || 0))))}</span>
       </div>`).join('') || '<div class="history-item-line"><span>No item details</span></div>';
 
     html += `
@@ -1284,7 +1283,7 @@ function renderHistory() {
         <div class="history-card-head">
           <span class="history-time">${escapeHtml(time)}</span>
           <span class="history-badge${voided ? ' void' : ''}">${escapeHtml(voided ? 'Voided' : 'Saved')}</span>
-          <span class="history-total">${Number(o.total || 0).toLocaleString('th-TH')}.-</span>
+          <span class="history-total">฿${Number(o.total || 0).toLocaleString('en-US')}</span>
         </div>
         <div class="history-meta">${escapeHtml(o.user_name || '-')} · courier ${escapeHtml(o.courier || '-')}${o.customer_name ? ` · ${escapeHtml(o.customer_name)}` : ''}${o.payment_method ? ` · ${escapeHtml(PAY_LABEL_EN[o.payment_method] || o.payment_method)}` : ''}</div>
         ${o.after_hours || o.outsourced ? `<div class="history-flags">
