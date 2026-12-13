@@ -345,4 +345,15 @@ for (let i = 0; i < 5; i++) post({ action: 'verifyOwnerPin', client_id: 'CID-tab
 const locked = post({ action: 'verifyOwnerPin', client_id: 'CID-tab', pin: '0428' });
 ok(!locked.ok && locked.locked, 'after 5 wrong PINs even the right one is refused (lock-out)');
 
+console.log('18. payment method');
+const payT = post({ action: 'submitOrder', client_id: 'CID-f1', store_id: 'shop_a', items: [I('a5', 1)], payment_method: 'transfer', client_uid: 'P-1' });
+const payC = post({ action: 'submitOrder', client_id: 'CID-f1', store_id: 'shop_a', items: [I('a5', 1)], payment_method: 'cash', client_uid: 'P-2' });
+const payX = post({ action: 'submitOrder', client_id: 'CID-f1', store_id: 'shop_a', items: [I('a5', 1)], payment_method: 'bitcoin', client_uid: 'P-3' });
+ok(main.getSheetByName('Orders_shop_a').data[0].includes('payment_method'), 'Orders sheets get a payment_method column');
+const rowOf = id => sheetObjs('Orders_shop_a').find(r => r.order_id === id);
+ok(rowOf(payT.order_id).payment_method === 'โอน' && rowOf(payC.order_id).payment_method === 'เงินสด', 'transfer / cash stored as โอน / เงินสด');
+ok(rowOf(payX.order_id).payment_method === '', 'unknown payment method stored blank');
+const histP = get({ action: 'getOrders', store_id: 'shop_a', limit: 10 }).orders;
+ok(histP.find(o => o.order_id === payT.order_id).payment_method === 'โอน', 'history shows the payment method');
+
 console.log(`\nALL ${passed} CHECKS PASSED`);

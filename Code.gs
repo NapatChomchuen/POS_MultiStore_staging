@@ -86,7 +86,17 @@ const ORDERS_HEADERS = [
   'outsourced',      // items bought from another shop because stock ran out (text)
   'stock_json',      // [{item_id, qty}] packs actually deducted — restored exactly on void
   'courier_client_id', // app user who delivered it (courier = that user's courier name)
+  'payment_method',  // 'โอน' / 'เงินสด' as picked in the bill (blank on orders before 2026-12)
 ];
+
+// what the app sends -> what the sheet shows; anything else is stored blank
+const PAYMENT_LABELS = { transfer: 'โอน', cash: 'เงินสด' };
+function paymentLabel_(v) {
+  const k = String(v || '').trim().toLowerCase();
+  if (PAYMENT_LABELS[k]) return PAYMENT_LABELS[k];
+  const hit = Object.keys(PAYMENT_LABELS).find(x => PAYMENT_LABELS[x] === String(v || '').trim());
+  return hit ? PAYMENT_LABELS[hit] : '';
+}
 
 // status values written into the Orders_* sheets
 const ORDER_STATUS_SAVED = 'บันทึกแล้ว';
@@ -637,7 +647,7 @@ function setupV2() {
 
   ss.getSheets().forEach(sh => {
     if (sh.getName().indexOf(ORDERS_PREFIX) === 0) {
-      ['after_hours', 'outsourced', 'stock_json', 'courier_client_id'].forEach(h => addColumnIfMissing_(sh, h));
+      ['after_hours', 'outsourced', 'stock_json', 'courier_client_id', 'payment_method'].forEach(h => addColumnIfMissing_(sh, h));
     }
   });
 
@@ -1200,6 +1210,7 @@ function getOrders_(ss, storeId, limit) {
       status: String(r.status || ''),
       after_hours: isTrue_(r.after_hours),
       outsourced: String(r.outsourced || ''),
+      payment_method: String(r.payment_method || ''),
       items: items,
     });
   }
@@ -1312,6 +1323,7 @@ function submitOrderV2_(ss, body) {
       after_hours: afterHours ? true : '',
       outsourced: outsourcedText,
       stock_json: dedList.length ? JSON.stringify(dedList) : '',
+      payment_method: paymentLabel_(body.payment_method),
     }, customerFields)));
 
     const stockAfter = {};
