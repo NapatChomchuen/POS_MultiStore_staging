@@ -268,17 +268,18 @@ setCell('Users', 'client_id', 'CID-f1', 'courier_name', 'เอฟ');
 setCell('Users', 'client_id', 'CID-f2', 'courier_name', 'เอฟ');
 // an old unpaid order under the old courier name "เอฟ"
 oldA.appendRow(['ORD-old-f', today + ' 00:00:00', 'shop_a', 'CID-x', 'x', '', '', '', '', JSON.stringify([{ item_id: 'a3', item_name: 'Ammarit 600ml', qty: 3, price: 40, line_total: 110 }]), 'x', 110, 'เอฟ', 'บันทึกแล้ว', '', 'U-old-f']);
-const ord = (cid, items, extra) => post(Object.assign({ action: 'submitOrder', store_id: 'shop_a', client_id: cid, customer_name: 'ลูกค้า', items, client_uid: 'U-' + Math.random() }, extra || {}));
+// rows are found by client_uid: orders saved in the same millisecond share an ORD- id here
+const ord = (cid, items, extra) => { const uid = 'U-' + Math.random(); return Object.assign(post(Object.assign({ action: 'submitOrder', store_id: 'shop_a', client_id: cid, customer_name: 'ลูกค้า', items, client_uid: uid }, extra || {})), { uid }); };
 let ro = ord('CID-rider', [I('a5', 1)], { courier: 'เทพ' });
 ok(ro.ok && ro.courier === 'ไนซ์', 'rider order is credited to the rider; a courier sent by the phone is ignored');
-let row = sheetObjs('Orders_shop_a').find(x => x.order_id === ro.order_id);
+let row = sheetObjs('Orders_shop_a').find(x => x.client_uid === ro.uid);
 ok(row.courier === 'ไนซ์' && row.courier_client_id === 'CID-rider' && row.user_name === 'ไนซ์', 'order row stores courier name + courier_client_id from the user');
 ro = ord('CID-rider', [I('a5', 1)], { courier_client_id: 'CID-f1' });
 ok(ro.courier === 'ไนซ์', 'staff cannot record an order for someone else');
 ro = ord('CID-f2', [I('a1', 1)]);
 ok(ro.courier === 'เอฟ', 'courier_name maps "F เอง" to the old courier name "เอฟ"');
 ro = ord('CID-owner', [I('a5', 1)], { courier_client_id: 'CID-f1' });
-row = sheetObjs('Orders_shop_a').find(x => x.order_id === ro.order_id);
+row = sheetObjs('Orders_shop_a').find(x => x.client_uid === ro.uid);
 ok(ro.courier === 'เอฟ' && row.courier_client_id === 'CID-f1' && row.user_name === 'เจ้าของ', 'owner records for F: courier เอฟ, saved by เจ้าของ');
 ro = ord('CID-owner', [I('a5', 1)]);
 ok(ro.courier === 'เจ้าของ', 'owner without a choice is the courier themself');
