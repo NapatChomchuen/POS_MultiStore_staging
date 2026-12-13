@@ -66,3 +66,11 @@ const code = await fetch('https://raw.githubusercontent.com/NapatChomchuen/POS_M
 monaco.editor.getModels()[0].setValue(code.replace(/\r\n/g, '\n'));
 ```
 แล้วกด Ctrl+S
+
+## แท็บเล็ตหน้าร้าน (Store device) + PIN เจ้าของร้าน
+- จอกว้างแนวนอน (≥1000px เช่น Dell Venue 11 Pro) จะได้หน้าแบบ POS: เมนูซ้ายค้างไว้, แท็บยี่ห้อ, การ์ดสินค้า, บิลด้านขวา มือถือหน้าตาเหมือนเดิม
+- ตั้งค่าแท็บเล็ต: เปิดแอปบนแท็บเล็ตครั้งแรก (ลงทะเบียนเป็น Staff) แล้วพิมพ์ `Store` ในช่อง permission ของแถวนั้นในชีต Users
+- เครื่อง Store ต้องเลือกคนส่งทุกออเดอร์ (ปุ่มรายชื่อจาก Users ที่ไม่ใช่ Store)
+- PIN: ใส่ตัวเลข 4–6 หลักในชีต Settings แถว `owner_pin` (เซิร์ฟเวอร์ตรวจ PIN, ไม่ส่ง PIN ไปที่เครื่อง)
+  ใส่ถูก = ปลดล็อก 5 นาทีแล้วล็อกเอง (Dashboard, ค่าส่งของทุกคน, จ่ายแล้ว/รีเซ็ต); ผิด 5 ครั้ง = ล็อก 5 นาที
+- หมวดสินค้า: ว่าง = เดาจากชื่อ (Ammarit/Crystal/Singha/All Spring), หรือพิมพ์เองในคอลัมน์ Inventory `category`
