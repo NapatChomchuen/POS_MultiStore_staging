@@ -314,4 +314,35 @@ const multi = post({ action: 'reportDamage', client_id: 'CID-rider', store_id: '
 ok(multi.ok && sheetObjs('Damaged').find(x => x.report_id === multi.report_id).reason === 'แตก / รั่ว, บุบ / ฉลากเสีย', 'several reasons stored as one text, duplicates dropped');
 ok(!post({ action: 'reportDamage', client_id: 'CID-rider', store_id: 'shop_a', reasons: [], items: [{ item_id: 'a5', qty: 1 }] }).ok, 'no reason ticked is refused');
 
+console.log('17. Store device (shared tablet) + owner PIN');
+post({ action: 'registerUser', client_id: 'CID-tab', name: 'แท็บเล็ตหน้าร้าน' });
+setCell('Users', 'client_id', 'CID-tab', 'permission', 'Store');
+ok(main.getSheetByName('Inventory').data[0].includes('category'), 'setupV2 added Inventory.category');
+const bootTab = get({ action: 'getBootstrap', client_id: 'CID-tab' });
+ok(bootTab.store_device === true && bootTab.my_courier === '' && bootTab.courier_choices.length > 0, 'tablet: store_device, no own courier, gets the courier list');
+ok(!bootTab.courier_choices.some(c => c.client_id === 'CID-tab'), 'the tablet itself is not offered as a courier');
+const noCourier = post({ action: 'submitOrder', client_id: 'CID-tab', store_id: 'shop_a', items: [I('a5', 1)], client_uid: 'T-1' });
+ok(!noCourier.ok, 'tablet order without a courier is refused');
+const tabOrder = post({ action: 'submitOrder', client_id: 'CID-tab', store_id: 'shop_a', items: [I('a5', 1)], courier_client_id: 'CID-f1', client_uid: 'T-2' });
+ok(tabOrder.ok && tabOrder.courier === 'เอฟ', 'tablet order is credited to the picked courier');
+ok(!post({ action: 'submitOrder', client_id: 'CID-tab', store_id: 'shop_a', items: [I('a5', 1)], courier_client_id: 'CID-tab', client_uid: 'T-3' }).ok, 'tablet cannot pick itself as courier');
+ok(get({ action: 'getCourierEarnings', client_id: 'CID-tab' }).earnings.length === 0, 'tablet without PIN sees no earnings');
+const dashNo = get({ action: 'getDashboard', client_id: 'CID-tab' });
+ok(!dashNo.ok && dashNo.not_owner && dashNo.need_pin, 'tablet dashboard without PIN: refused, asks for PIN');
+ok(!post({ action: 'setStock', client_id: 'CID-tab', store_id: 'shop_a', item_id: 'a5', qty: 9, client_uid: 'T-s1' }).ok, 'tablet owner action without PIN refused');
+ok(/ยังไม่ได้ตั้ง PIN/.test(post({ action: 'verifyOwnerPin', client_id: 'CID-tab', pin: '1234' }).error), 'no owner_pin in Settings yet: clear message');
+setCell('Settings', 'setting_key', 'owner_pin', 'setting_value', '0428');
+const wrong = post({ action: 'verifyOwnerPin', client_id: 'CID-tab', pin: '1111' });
+ok(!wrong.ok && wrong.wrong && /เหลือ 4/.test(wrong.error), 'wrong PIN refused, counts down');
+const good = post({ action: 'verifyOwnerPin', client_id: 'CID-tab', pin: '0428' });
+ok(good.ok && good.pin_token && good.expires_in === 300, 'right PIN gives a 5-minute token');
+ok(post({ action: 'verifyOwnerPin', client_id: 'CID-tab', pin: 428 }).ok, 'PIN kept as a number in the sheet (lost leading 0) still matches');
+ok(get({ action: 'getDashboard', client_id: 'CID-tab', pin_token: good.pin_token }).ok, 'tablet + token opens the dashboard');
+ok(get({ action: 'getCourierEarnings', client_id: 'CID-tab', pin_token: good.pin_token }).earnings.length >= 3, 'tablet + token sees every courier');
+ok(!get({ action: 'getDashboard', client_id: 'CID-f1', pin_token: good.pin_token }).ok, 'a token is bound to the device that unlocked it');
+ok(!post({ action: 'verifyOwnerPin', client_id: 'CID-f1', pin: '0428' }).ok, 'PIN cannot turn a staff phone into owner');
+for (let i = 0; i < 5; i++) post({ action: 'verifyOwnerPin', client_id: 'CID-tab', pin: '9999' });
+const locked = post({ action: 'verifyOwnerPin', client_id: 'CID-tab', pin: '0428' });
+ok(!locked.ok && locked.locked, 'after 5 wrong PINs even the right one is refused (lock-out)');
+
 console.log(`\nALL ${passed} CHECKS PASSED`);

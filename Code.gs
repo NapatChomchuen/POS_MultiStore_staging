@@ -625,6 +625,9 @@ function setupV2() {
 
   const inv = ss.getSheetByName(SHEET_INVENTORY);
   ['stock_item_id', 'stock_per_unit', 'stock_qty', 'low_stock_alert'].forEach(h => addColumnIfMissing_(inv, h));
+  // category: the brand tab an item sits under on the tablet layout. Blank =
+  // guessed from the item name by the app (Ammarit -> อำมฤต, ...).
+  addColumnIfMissing_(inv, 'category');
   linkPackItems_(inv);
 
   // courier_name: what this app user is called as a courier (e.g. "F เอง" -> "เอฟ"),
@@ -661,6 +664,8 @@ function setupV2() {
     ['dashboard_cache_seconds', 90],
     ['low_stock_default', 5],
     ['alert_email', ''],
+    // 4-6 digit PIN that unlocks owner functions on a shop "Store" device (the tablet)
+    ['owner_pin', ''],
   ].forEach(row => { if (existing.indexOf(row[0]) === -1) settings.appendRow(row); });
 
   const props = PropertiesService.getScriptProperties();
@@ -1272,9 +1277,14 @@ function submitOrderV2_(ss, body) {
     // The courier is the app user saving the order. Only Owner/Admin may record
     // an order for someone else (courier_client_id); what the phone sends as
     // `courier` is ignored, so a rider can never credit an order to anyone else.
+    // A Store device (the shared tablet) is nobody: its staff must pick the courier.
     const saver = findUser_(ss, body.client_id);
     let courierUser = saver;
-    if (saver && isOwner_(saver) && body.courier_client_id && String(body.courier_client_id) !== String(saver.client_id)) {
+    if (saver && isStoreDevice_(saver)) {
+      if (!body.courier_client_id) return { ok: false, error: 'เลือกคนส่งก่อนบันทึก' };
+      courierUser = findUser_(ss, body.courier_client_id);
+      if (!courierUser || isStoreDevice_(courierUser)) return { ok: false, error: 'ไม่พบผู้ใช้ที่เลือกเป็นคนส่ง' };
+    } else if (saver && isOwner_(saver) && body.courier_client_id && String(body.courier_client_id) !== String(saver.client_id)) {
       courierUser = findUser_(ss, body.courier_client_id);
       if (!courierUser) return { ok: false, error: 'ไม่พบผู้ใช้ที่เลือกเป็นคนส่ง' };
     }
@@ -1456,11 +1466,12 @@ function courierNameOf_(user) {
 }
 
 /** Owner/Admin see every courier; anyone else only the courier they are. */
-function earningsFor_(ss, clientId) {
+function earningsFor_(ss, clientId, pinToken) {
   const user = findUser_(ss, clientId);
   if (!user) return [];
+  if (isStoreDevice_(user) && !hasOwnerRights_(user, pinToken)) return []; // the tablet is nobody's courier
   const all = earningsCached_(ss);
-  if (isOwner_(user)) return all;
+  if (hasOwnerRights_(user, pinToken)) return all;
   const me = courierNameOf_(user);
   return all.filter(e => e.courier === me);
 }
@@ -1470,7 +1481,7 @@ function getCourierEarningDetail_(ss, p) {
   const user = findUser_(ss, p.client_id);
   if (!user) return { ok: false, error: 'ไม่พบผู้ใช้' };
   const courier = String(p.courier || '').trim();
-  if (!isOwner_(user) && courier !== courierNameOf_(user)) {
+  if (!hasOwnerRights_(user, p.pin_token) && courier !== courierNameOf_(user)) {
     return { ok: false, error: 'ดูได้เฉพาะค่าส่งของตัวเอง' };
   }
   const data = unpaidCommissionOrders_(ss);
@@ -1494,11 +1505,12 @@ function courierChoices_(ss) {
   const col = (n) => headers.indexOf(n);
   const n = sh.getLastRow() - 1;
   const read = (name) => (col(name) > -1 ? sh.getRange(2, col(name) + 1, n, 1).getValues().map(r => r[0]) : new Array(n).fill(''));
-  const ids = read('client_id'), names = read('name'), cnames = read('courier_name');
+  const ids = read('client_id'), names = read('name'), cnames = read('courier_name'), perms = read('permission');
   const seen = {};
   const out = [];
   ids.forEach((id, i) => {
     if (!String(id || '').trim()) return;
+    if (String(perms[i] || '').trim().toLowerCase() === 'store') return; // a shop device is not a courier
     const courier = String(cnames[i] || '').trim() || String(names[i] || '').trim();
     if (!courier || seen[courier]) return;
     seen[courier] = true;
@@ -1510,7 +1522,8 @@ function courierChoices_(ss) {
 /** Single setValues over the whole column (it used to write one cell at a time).
  *  Owner/Admin only: marking a courier as paid is the owner's call. */
 function resetCourierEarnings_(ss, body) {
-  if (!isOwner_(findUser_(ss, body.client_id))) return { ok: false, not_owner: true, error: 'เฉพาะเจ้าของร้านเท่านั้นที่กดจ่ายค่าส่งได้' };
+  const who0 = findUser_(ss, body.client_id);
+  if (!hasOwnerRights_(who0, body.pin_token)) return { ok: false, not_owner: true, need_pin: isStoreDevice_(who0), error: 'เฉพาะเจ้าของร้านเท่านั้นที่กดจ่ายค่าส่งได้' };
   return withLock_(() => {
     const sh = ss.getSheetByName(ORDERS_PREFIX + 'shop_a');
     if (!sh) return { ok: false, error: 'ยังไม่มีออเดอร์ของร้านนี้' };
@@ -1591,6 +1604,53 @@ function isOwner_(user) {
   return p === 'owner' || p === 'admin';
 }
 
+/** A shared shop device (the counter tablet): permission "Store" in Users.
+ *  Staff pick the courier on every order; owner functions need the owner PIN. */
+function isStoreDevice_(user) {
+  return String((user && user.permission) || '').trim().toLowerCase() === 'store';
+}
+
+const PIN_TTL_SEC = 300;     // one PIN entry unlocks owner functions for 5 minutes
+const PIN_MAX_FAILS = 5;     // then the device is locked out for PIN_LOCK_SEC
+const PIN_LOCK_SEC = 300;
+
+function pinTokenValid_(token, clientId) {
+  if (!token) return false;
+  const who = CacheService.getScriptCache().get('pin:' + token);
+  return !!who && who === String(clientId);
+}
+
+/** Owner rights: an Owner/Admin user, or a Store device holding a fresh PIN token. */
+function hasOwnerRights_(user, pinToken) {
+  if (isOwner_(user)) return true;
+  return isStoreDevice_(user) && pinTokenValid_(pinToken, user.client_id);
+}
+
+/** Store device asks to unlock owner functions. The PIN lives in Settings
+ *  (owner_pin) and is only ever compared here, never sent to the device. */
+function verifyOwnerPin_(ss, body) {
+  const user = findUser_(ss, body.client_id);
+  if (!user) return { ok: false, error: 'ไม่พบผู้ใช้' };
+  if (isOwner_(user)) return { ok: true, owner: true }; // owner phones need no PIN
+  if (!isStoreDevice_(user)) return { ok: false, error: 'ใช้ PIN ได้เฉพาะเครื่องหน้าร้าน' };
+  const cache = CacheService.getScriptCache();
+  const failKey = 'pinfail:' + user.client_id;
+  const fails = Number(cache.get(failKey) || 0);
+  if (fails >= PIN_MAX_FAILS) return { ok: false, locked: true, error: 'ใส่ PIN ผิดหลายครั้ง ลองใหม่อีก 5 นาที' };
+  const norm = v => String(v === null || v === undefined ? '' : v).trim().replace(/^0+(?=\d)/, '');
+  const real = norm(getSettingString_(ss, 'owner_pin', ''));
+  if (!real) return { ok: false, error: 'ยังไม่ได้ตั้ง PIN — ใส่ตัวเลขในชีต Settings แถว owner_pin' };
+  if (norm(body.pin) !== real) {
+    cache.put(failKey, String(fails + 1), PIN_LOCK_SEC);
+    const left = PIN_MAX_FAILS - fails - 1;
+    return { ok: false, wrong: true, error: left > 0 ? `PIN ไม่ถูกต้อง (เหลือ ${left} ครั้ง)` : 'ใส่ PIN ผิดหลายครั้ง ลองใหม่อีก 5 นาที' };
+  }
+  cache.remove(failKey);
+  const token = Utilities.getUuid().replace(/-/g, '');
+  cache.put('pin:' + token, String(user.client_id), PIN_TTL_SEC);
+  return { ok: true, pin_token: token, expires_in: PIN_TTL_SEC };
+}
+
 /** New users are always Staff — the permission sent by the phone is ignored
  *  (v1 trusted it, so anyone could have registered themselves as Owner).
  *  Promote someone by typing "Owner" in the Users sheet. */
@@ -1649,9 +1709,11 @@ function buildBootstrap_(ss, clientId) {
   const user = clientId ? findUser_(ss, clientId) : null;
   return {
     user: user,
-    my_courier: user ? courierNameOf_(user) : '',
-    // Owner/Admin may record an order for another courier; nobody else gets the list
-    courier_choices: isOwner_(user) ? courierChoices_(ss) : [],
+    my_courier: user && !isStoreDevice_(user) ? courierNameOf_(user) : '',
+    store_device: isStoreDevice_(user),
+    // Owner/Admin may record an order for another courier, a Store device must
+    // pick one on every order; nobody else gets the list
+    courier_choices: isOwner_(user) || isStoreDevice_(user) ? courierChoices_(ss) : [],
     stores: sheetToObjects_(ss.getSheetByName(SHEET_STORES)).filter(s => isTrue_(s.active)),
     couriers: sheetToObjects_(ss.getSheetByName(SHEET_COURIERS)).filter(c => isTrue_(c.active)), // legacy, unused by v2 app
     inventory: inventory,
@@ -1775,11 +1837,12 @@ function getDashboard_(ss, fresh) {
   return core;
 }
 
-function requireOwner_(ss, clientId) {
+function requireOwner_(ss, clientId, pinToken) {
   const user = findUser_(ss, clientId);
-  if (!isOwner_(user)) {
-    const err = new Error('หน้านี้สำหรับเจ้าของร้าน (Owner / Admin) เท่านั้น');
+  if (!hasOwnerRights_(user, pinToken)) {
+    const err = new Error(isStoreDevice_(user) ? 'ต้องใส่ PIN เจ้าของร้านก่อน' : 'หน้านี้สำหรับเจ้าของร้าน (Owner / Admin) เท่านั้น');
     err.notOwner = true;
+    err.needPin = isStoreDevice_(user);
     throw err;
   }
   return user;
@@ -2362,7 +2425,7 @@ function doGet(e) {
     }
 
     if (action === 'getDashboard') {
-      requireOwner_(ss, p.client_id);
+      requireOwner_(ss, p.client_id, p.pin_token);
       return jsonOut_({ ok: true, dashboard: getDashboard_(ss, p.fresh === '1') });
     }
 
@@ -2380,7 +2443,7 @@ function doGet(e) {
       return jsonOut_({ ok: true, couriers: sheetToObjects_(ss.getSheetByName(SHEET_COURIERS)).filter(c => isTrue_(c.active)) });
     }
     if (action === 'getUser') return jsonOut_({ ok: true, user: findUser_(ss, p.client_id) });
-    if (action === 'getCourierEarnings') return jsonOut_({ ok: true, earnings: earningsFor_(ss, p.client_id) });
+    if (action === 'getCourierEarnings') return jsonOut_({ ok: true, earnings: earningsFor_(ss, p.client_id, p.pin_token) });
     if (action === 'getCourierEarningDetail') return jsonOut_(getCourierEarningDetail_(ss, p));
     if (action === 'getCustomers') return jsonOut_({ ok: true, customers: sheetToObjects_(ss.getSheetByName(SHEET_CUSTOMERS)) });
     if (action === 'getOrders') {
@@ -2395,7 +2458,7 @@ function doGet(e) {
 
     return jsonOut_({ ok: false, error: 'unknown action' });
   } catch (err) {
-    if (err && err.notOwner) return jsonOut_({ ok: false, not_owner: true, error: err.message });
+    if (err && err.notOwner) return jsonOut_({ ok: false, not_owner: true, need_pin: !!err.needPin, error: err.message });
     logError_('doGet/' + action, err);
     return jsonOut_({ ok: false, error: String((err && err.message) || err) });
   }
@@ -2429,9 +2492,10 @@ function doPost(e) {
     if (action === 'resetCourierEarnings') return jsonOut_(resetCourierEarnings_(ss, body));
     if (action === 'lineJsSync') return jsonOut_(lineJsSync_(ss, body));
     if (action === 'reportDamage') return jsonOut_(reportDamage_(ss, body));
+    if (action === 'verifyOwnerPin') return jsonOut_(verifyOwnerPin_(ss, body));
 
     if (OWNER_ACTIONS[action]) {
-      const user = requireOwner_(ss, body.client_id);
+      const user = requireOwner_(ss, body.client_id, body.pin_token);
       const res = idempotent_(body.client_uid, () => OWNER_ACTIONS[action](ss, body, user));
       // hand the refreshed dashboard back in the same response: saves the
       // owner's phone a second request in the shared queue
@@ -2443,7 +2507,7 @@ function doPost(e) {
 
     return jsonOut_({ ok: false, error: 'unknown action' });
   } catch (err) {
-    if (err && err.notOwner) return jsonOut_({ ok: false, not_owner: true, error: err.message });
+    if (err && err.notOwner) return jsonOut_({ ok: false, not_owner: true, need_pin: !!err.needPin, error: err.message });
     logError_('doPost/' + action, err);
     return jsonOut_({ ok: false, error: String((err && err.message) || err) });
   }
