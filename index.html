@@ -263,7 +263,7 @@
     <textarea id="damage-note" class="text-input textarea-input" rows="2" maxlength="300" placeholder="e.g. fell off the bike, customer says a bottle leaks"></textarea>
 
     <div class="checkout-label">Photo <span class="muted">(optional)</span></div>
-    <button type="button" id="btn-damage-photo" class="btn-outline"><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg> Take / choose photo</button>
+    <button type="button" id="btn-damage-photo" class="btn-outline"><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg> Take photo</button>
     <input id="input-damage-photo" type="file" accept="image/*" hidden>
     <div id="damage-photo-preview" class="damage-photo-preview" hidden>
       <img id="damage-photo-img" alt="Damaged item photo">
@@ -384,6 +384,29 @@
 
 <!-- ================= TOAST ================= -->
 <div id="toast" class="toast"></div>
+
+<!-- in-app camera: Windows browsers ignore the camera hint on a file input and
+     always open the file picker, so the shop tablet takes the photo here -->
+<div id="modal-camera" class="modal-overlay">
+  <div class="modal-box camera-box">
+    <div class="modal-title">Take photo</div>
+    <div class="camera-stage">
+      <video id="camera-video" autoplay playsinline muted></video>
+      <img id="camera-shot" alt="Photo just taken" hidden>
+      <div id="camera-msg" class="camera-msg" hidden></div>
+    </div>
+    <div class="camera-actions" id="camera-live">
+      <button type="button" id="btn-camera-switch" class="camera-side" aria-label="Switch camera" hidden><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+      <button type="button" id="btn-camera-snap" class="camera-snap" aria-label="Take photo"><span></span></button>
+      <button type="button" id="btn-camera-cancel" class="camera-side" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="camera-actions" id="camera-review" hidden>
+      <button type="button" id="btn-camera-retake" class="btn-outline">Retake</button>
+      <button type="button" id="btn-camera-use" class="btn-save">Use photo</button>
+    </div>
+    <button type="button" id="btn-camera-file" class="link-btn">Choose file instead</button>
+  </div>
+</div>
 
 <script src="config.js"></script>
 <script src="app.js"></script>

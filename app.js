@@ -1751,11 +1751,106 @@ async function handleDamagePhoto(file) {
   }
 }
 
+/* ---------------- In-app camera ----------------
+ * Chrome/Edge on Windows ignore the camera hint on <input type="file"> and only
+ * show the file picker, so on the shop tablet (and computers) the photo is taken
+ * here with getUserMedia. The shot goes through the same shrink step as a file. */
+const camera = { stream: null, facing: 'environment', blob: null, url: '' };
+
+function useInAppCamera() {
+  const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPadOS reports as a Mac
+  return !mobile && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+}
+
+function stopCameraStream() {
+  if (camera.stream) camera.stream.getTracks().forEach(t => t.stop());
+  camera.stream = null;
+}
+
+function cameraView(mode, msg) {
+  document.getElementById('camera-video').hidden = mode !== 'live';
+  document.getElementById('camera-shot').hidden = mode !== 'review';
+  document.getElementById('camera-live').hidden = mode === 'review';
+  document.getElementById('camera-review').hidden = mode !== 'review';
+  document.getElementById('btn-camera-snap').disabled = mode !== 'live';
+  const m = document.getElementById('camera-msg');
+  m.hidden = !msg;
+  m.textContent = msg || '';
+}
+
+async function startCamera() {
+  if (camera.url) { URL.revokeObjectURL(camera.url); camera.url = ''; }
+  camera.blob = null;
+  stopCameraStream();
+  cameraView('loading', 'Starting camera...');
+  try {
+    camera.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: camera.facing }, width: { ideal: 1280 }, height: { ideal: 960 } },
+      audio: false
+    });
+  } catch (err) {
+    // no permission or no camera: fall back to picking a file
+    closeCamera();
+    showToast(err && err.name === 'NotAllowedError'
+      ? 'Camera blocked — allow it in the browser, or choose a file'
+      : 'No camera found — choose a file');
+    document.getElementById('input-damage-photo').click();
+    return;
+  }
+  const video = document.getElementById('camera-video');
+  video.srcObject = camera.stream;
+  try { await video.play(); } catch (e) { /* autoplay attribute covers it */ }
+  cameraView('live');
+  // a switch button only makes sense with two or more cameras
+  try {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    document.getElementById('btn-camera-switch').hidden = cams.length < 2;
+  } catch (e) { /* keep it hidden */ }
+}
+
+function openCamera() {
+  document.getElementById('modal-camera').classList.add('active');
+  startCamera();
+}
+
+function closeCamera() {
+  stopCameraStream();
+  if (camera.url) { URL.revokeObjectURL(camera.url); camera.url = ''; }
+  camera.blob = null;
+  document.getElementById('camera-video').srcObject = null;
+  document.getElementById('modal-camera').classList.remove('active');
+}
+
+function snapCamera() {
+  const video = document.getElementById('camera-video');
+  if (!video.videoWidth) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  canvas.toBlob(blob => {
+    if (!blob) { showToast('Could not take the photo — try again'); return; }
+    camera.blob = blob;
+    camera.url = URL.createObjectURL(blob);
+    document.getElementById('camera-shot').src = camera.url;
+    stopCameraStream(); // the light goes off while reviewing
+    cameraView('review');
+  }, 'image/jpeg', 0.9);
+}
+
+async function useCameraShot() {
+  if (!camera.blob) return;
+  const file = new File([camera.blob], 'camera.jpg', { type: 'image/jpeg' });
+  closeCamera();
+  await handleDamagePhoto(file);
+}
+
 function clearDamagePhoto() {
   state.damagePhoto = null;
   document.getElementById('input-damage-photo').value = '';
   document.getElementById('damage-photo-preview').hidden = true;
-  document.getElementById('btn-damage-photo').innerHTML = ic('camera') + ' Take / choose photo';
+  document.getElementById('btn-damage-photo').innerHTML = ic('camera') + ' Take photo';
 }
 
 function resetDamageForm() {
@@ -1962,7 +2057,22 @@ function bindDrawerAndDamage() {
     if (i > -1) state.damageReasons.splice(i, 1); else state.damageReasons.push(r);
     renderDamageReasons();
   });
-  document.getElementById('btn-damage-photo').addEventListener('click', () => document.getElementById('input-damage-photo').click());
+  document.getElementById('btn-damage-photo').addEventListener('click', () => {
+    // phones/iPads: their own camera app via the file input; Windows tablet: in-app camera
+    if (useInAppCamera()) openCamera(); else document.getElementById('input-damage-photo').click();
+  });
+  document.getElementById('btn-camera-snap').addEventListener('click', snapCamera);
+  document.getElementById('btn-camera-retake').addEventListener('click', () => startCamera());
+  document.getElementById('btn-camera-use').addEventListener('click', useCameraShot);
+  document.getElementById('btn-camera-cancel').addEventListener('click', closeCamera);
+  document.getElementById('btn-camera-switch').addEventListener('click', () => {
+    camera.facing = camera.facing === 'environment' ? 'user' : 'environment';
+    startCamera();
+  });
+  document.getElementById('btn-camera-file').addEventListener('click', () => {
+    closeCamera();
+    document.getElementById('input-damage-photo').click();
+  });
   document.getElementById('input-damage-photo').addEventListener('change', e => handleDamagePhoto(e.target.files[0]));
   document.getElementById('btn-damage-photo-remove').addEventListener('click', clearDamagePhoto);
   document.getElementById('btn-damage-submit').addEventListener('click', () => submitDamage());
