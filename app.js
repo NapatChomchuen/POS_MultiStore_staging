@@ -219,6 +219,8 @@ function applyBootstrap(res) {
   state.hours = res.hours || { hours: [], holidays: [] };
   state.myCourier = res.my_courier || '';
   state.courierChoices = res.courier_choices || [];
+  state.storeDevice = !!res.store_device; // the shared shop tablet (permission "Store")
+  if (state.storeDevice && !pinToken()) renderEarningsLocked();
 
   renderStoreGrid();
 
@@ -265,6 +267,7 @@ async function loadCourierEarnings({ force = false } = {}) {
   if (!force && Date.now() - lastEarningsLoad < EARNINGS_MIN_INTERVAL_MS) return;
   lastEarningsLoad = Date.now();
   const panel = document.getElementById('courier-earnings');
+  if (state.storeDevice && !pinToken()) { renderEarningsLocked(); return; }
   if (panel.hidden) { // first load: show where the numbers will appear
     document.getElementById('courier-earnings-title').textContent = 'กำลังโหลดค่าส่ง...';
     document.getElementById('courier-earnings-lines').innerHTML = '<i class="sk sk-line"></i><i class="sk sk-line short"></i>';
@@ -272,7 +275,7 @@ async function loadCourierEarnings({ force = false } = {}) {
     panel.dataset.loading = '1';
   }
   try {
-    const { earnings } = await apiGet('getCourierEarnings', { client_id: state.clientId });
+    const { earnings } = await apiGet('getCourierEarnings', { client_id: state.clientId, pin_token: pinToken() });
     renderCourierEarnings(earnings || []);
   } catch (err) {
     console.warn('courier earnings unavailable', err);
@@ -289,7 +292,7 @@ function renderCourierEarnings(earnings) {
     panel.hidden = true;
     return;
   }
-  const owner = isOwnerUser();
+  const owner = hasOwnerRights();
   document.getElementById('courier-earnings-title').textContent = owner
     ? 'รายได้คนส่งที่ยังไม่จ่าย (ผู้ชายขายน้ำ)'
     : 'ค่าส่งของฉันที่ยังไม่ได้รับ (ผู้ชายขายน้ำ)';
@@ -304,12 +307,23 @@ function renderCourierEarnings(earnings) {
   panel.hidden = false;
 }
 
+/** Shop tablet without the PIN: the courier money stays hidden behind a lock. */
+function renderEarningsLocked() {
+  const panel = document.getElementById('courier-earnings');
+  document.getElementById('courier-earnings-title').textContent = 'รายได้คนส่ง (เฉพาะเจ้าของร้าน)';
+  document.getElementById('courier-earnings-lines').innerHTML =
+    '<button type="button" class="pin-unlock-btn" data-unlock-earnings>🔒 ใส่ PIN เพื่อดู / จ่ายค่าส่ง</button>';
+  panel.hidden = false;
+}
+
 async function resetCourierEarnings(courierName) {
+  if (!(await ensureOwner('ใส่ PIN เพื่อกดจ่ายค่าส่ง'))) return;
   const ok = confirm(`ยืนยันว่าจ่ายค่าส่งให้ "${courierName}" แล้ว?\nยอดคงเหลือของคนส่งคนนี้จะรีเซ็ตเป็น 0.- (ออเดอร์เก่ายังอยู่ในชีตครบ ไม่มีอะไรถูกลบ)`);
   if (!ok) return;
 
   try {
-    const res = await apiPost('resetCourierEarnings', { courier: courierName, client_id: state.clientId });
+    const res = await apiPost('resetCourierEarnings', { courier: courierName, client_id: state.clientId, pin_token: pinToken() });
+    if (res.need_pin) { clearPin(); showToast('PIN หมดเวลา ใส่ใหม่อีกครั้ง'); return; }
     if (res.ok) {
       showToast(`รีเซ็ตยอดของ ${courierName} แล้ว`);
       loadCourierEarnings({ force: true }); // the numbers really did just change
@@ -492,8 +506,70 @@ function applyInventory(items) {
   state.inventory = items;
   state.invById = {};
   state.inventory.forEach(i => (state.invById[i.item_id] = i));
+  state.activeCategory = 'all';
+  renderCategoryTabs();
   renderProductGrid();
   renderSummary();
+}
+
+/* ---------------- Brand tabs (tablet layout) ----------------
+ * Inventory.category wins; when it is blank the brand is read from the item
+ * name, so the tabs work without anyone filling the sheet in. */
+const CATEGORY_GUESS = [
+  [/ammarit|อำมฤต/i, 'อำมฤต'],
+  [/crystal|คริสตัล/i, 'คริสตัล'],
+  [/singha|สิงห์/i, 'สิงห์'],
+  [/all\s*-?\s*spring|ออลสปริง/i, 'ออลสปริง'],
+];
+function categoryOf(item) {
+  const set = String(item.category || '').trim();
+  if (set) return set;
+  const name = String(item.item_name || '');
+  const hit = CATEGORY_GUESS.find(([re]) => re.test(name));
+  return hit ? hit[1] : 'อื่นๆ';
+}
+
+function renderCategoryTabs() {
+  const nav = document.getElementById('category-tabs');
+  const cats = [];
+  state.inventory.forEach(i => { const c = categoryOf(i); if (cats.indexOf(c) === -1) cats.push(c); });
+  if (cats.length < 2) { nav.hidden = true; nav.innerHTML = ''; return; }
+  nav.hidden = false;
+  nav.innerHTML = [['all', 'ทั้งหมด']].concat(cats.map(c => [c, c])).map(([id, label]) =>
+    `<button type="button" class="category-tab${state.activeCategory === id ? ' active' : ''}" data-cat="${escapeHtml(id)}">${escapeHtml(label)}</button>`).join('');
+}
+
+function setCategory(cat) {
+  state.activeCategory = cat;
+  document.querySelectorAll('#category-tabs .category-tab').forEach(b => b.classList.toggle('active', b.dataset.cat === cat));
+  // the filter only bites on the tablet layout (style.css): phones keep the full list
+  document.querySelectorAll('#product-grid .product-tile').forEach(t => {
+    t.classList.toggle('cat-hidden', cat !== 'all' && t.dataset.cat !== cat);
+  });
+  document.getElementById('product-grid').scrollTop = 0;
+}
+
+function stockText(item) {
+  // same rule as planStock: "x3" sets draw stock_per_unit packs from the linked single item
+  const link = String(item.stock_item_id || '').trim();
+  const base = link && state.invById[link] ? state.invById[link] : item;
+  if (!isTrackedStock(base)) return '';
+  const per = Number(item.stock_per_unit) > 0 ? Number(item.stock_per_unit) : 1;
+  const left = Math.floor(Number(base.stock_qty) / per);
+  return left > 0 ? `เหลือ ${left}` : 'หมด';
+}
+
+/** After a save the server reports new stock: refresh the "เหลือ N" labels in place. */
+function refreshStockLabels() {
+  document.querySelectorAll('#product-grid .product-tile').forEach(tile => {
+    const box = tile.querySelector('.product-box');
+    const item = box && state.invById[box.dataset.id];
+    const el = tile.querySelector('.product-stock');
+    if (!item || !el) return;
+    const t = stockText(item);
+    el.textContent = t;
+    el.classList.toggle('out', t === 'หมด');
+  });
 }
 
 function renderProductGrid() {
@@ -502,13 +578,17 @@ function renderProductGrid() {
   state.inventory.forEach(item => {
     const tile = document.createElement('div');
     tile.className = 'product-tile';
+    tile.dataset.cat = categoryOf(item);
+    if (state.activeCategory && state.activeCategory !== 'all' && tile.dataset.cat !== state.activeCategory) tile.classList.add('cat-hidden');
     const boxStyle = item.image_url ? ` style="background-image:url('${optimizedImageUrl(item.image_url)}')"` : '';
+    const stock = stockText(item);
     tile.innerHTML = `
       <div class="product-box" data-id="${item.item_id}"${boxStyle}>
         <div class="product-qty-badge">0</div>
       </div>
       <div class="product-name">${item.item_name}</div>
       <div class="product-price">${item.price}.-</div>
+      ${stock ? `<div class="product-stock${stock === 'หมด' ? ' out' : ''}">${stock}</div>` : ''}
       <div class="product-stepper">
         <button class="stepper-btn" data-action="dec" data-id="${item.item_id}">−</button>
         <span class="stepper-qty" data-qty-for="${item.item_id}">0</span>
@@ -601,8 +681,14 @@ function renderSummary() {
 
   linesEl.innerHTML = items.map((it, i) => `
     <div class="summary-line">
-      <span class="summary-line-name">${it.item_name} x${it.qty}</span>
+      <span class="summary-line-name">${escapeHtml(it.item_name)}<span class="sum-x"> x${it.qty}</span></span>
+      <span class="summary-line-ctrl">
+        <button type="button" class="sum-btn" data-sum="dec" data-id="${escapeHtml(it.item_id)}" aria-label="ลด">−</button>
+        <b class="sum-qty">${it.qty}</b>
+        <button type="button" class="sum-btn" data-sum="inc" data-id="${escapeHtml(it.item_id)}" aria-label="เพิ่ม">+</button>
+      </span>
       <span class="summary-line-amt">${lineTotals[i]}.-</span>
+      <button type="button" class="sum-del" data-sum="del" data-id="${escapeHtml(it.item_id)}" aria-label="ลบ">✕</button>
     </div>
   `).join('');
 
@@ -887,6 +973,20 @@ function myCourierName() {
 function renderCourierOptions() {
   const self = document.getElementById('courier-self');
   const select = document.getElementById('courier-select');
+  const chips = document.getElementById('courier-chips');
+  chips.hidden = true;
+  if (state.storeDevice) {
+    // shop tablet: whoever delivers must be picked, every order
+    state.pickedCourierId = '';
+    select.hidden = true;
+    self.hidden = false;
+    self.innerHTML = '<span class="muted">ใครเป็นคนส่งออเดอร์นี้? <span class="required-star">*</span></span>';
+    chips.hidden = false;
+    chips.innerHTML = (state.courierChoices || []).map(c =>
+      `<button type="button" class="courier-chip" data-courier-id="${escapeHtml(c.client_id)}">🛵 ${escapeHtml(c.courier)}</button>`).join('')
+      || '<div class="muted">ยังไม่มีคนส่งในระบบ</div>';
+    return;
+  }
   const choices = isOwnerUser() ? (state.courierChoices || []) : [];
   if (!choices.length) {
     self.hidden = false;
@@ -911,7 +1011,11 @@ function confirmOrder() {
     return;
   }
   const select = document.getElementById('courier-select');
-  const pickedId = select.hidden ? '' : select.value;
+  if (state.storeDevice && !state.pickedCourierId) {
+    showToast('เลือกคนส่งก่อน');
+    return;
+  }
+  const pickedId = state.storeDevice ? state.pickedCourierId : (select.hidden ? '' : select.value);
   const picked = pickedId ? (state.courierChoices || []).find(c => c.client_id === pickedId) : null;
   state.pendingCourier = picked ? picked.courier : myCourierName();
   state.pendingCourierClientId = pickedId;
@@ -984,6 +1088,7 @@ function applyStockAfter(stockAfter) {
       (list || []).forEach(it => { if (String(it.item_id) === id) it.stock_qty = stockAfter[id]; });
     });
   });
+  refreshStockLabels();
 }
 
 function resetProductQuantities() {
@@ -1178,6 +1283,30 @@ async function voidOrder(orderId) {
 /* ---------------- Event bindings ---------------- */
 function bindEvents() {
   document.getElementById('btn-confirm-name').addEventListener('click', confirmNewUser);
+
+  // tablet layout: brand tabs, − / + / ✕ in the bill, courier buttons, PIN lock
+  document.getElementById('category-tabs').addEventListener('click', e => {
+    const b = e.target.closest('[data-cat]');
+    if (b) setCategory(b.dataset.cat);
+  });
+  document.getElementById('summary-lines').addEventListener('click', e => {
+    const b = e.target.closest('[data-sum]');
+    if (!b) return;
+    const id = b.dataset.id;
+    if (b.dataset.sum === 'inc') changeQty(id, 1);
+    else if (b.dataset.sum === 'dec') changeQty(id, -1);
+    else if (b.dataset.sum === 'del') changeQty(id, -((state.cart[id] && state.cart[id].qty) || 0));
+  });
+  document.getElementById('courier-chips').addEventListener('click', e => {
+    const b = e.target.closest('[data-courier-id]');
+    if (!b) return;
+    state.pickedCourierId = b.dataset.courierId;
+    document.querySelectorAll('#courier-chips .courier-chip').forEach(c => c.classList.toggle('active', c === b));
+  });
+  document.getElementById('courier-earnings').addEventListener('click', async e => {
+    if (!e.target.closest('[data-unlock-earnings]')) return;
+    if (await ensureOwner('ใส่ PIN เพื่อดูค่าส่งของคนส่ง')) loadCourierEarnings({ force: true });
+  });
   document.getElementById('btn-store-pick-close').addEventListener('click', closeStorePick);
   document.getElementById('modal-store-pick').addEventListener('click', e => {
     if (e.target.id === 'modal-store-pick') closeStorePick(); // tap outside the box
@@ -1295,6 +1424,87 @@ function isOwnerUser() {
   return perm === 'owner' || perm === 'admin'; // same rule as isOwner_ in Code.gs
 }
 
+/* ---------------- Owner PIN (shop tablet) ----------------
+ * The tablet (permission "Store") gets owner powers only for 5 minutes after
+ * the owner types the PIN. The server checks the PIN and hands back a token;
+ * the token is what every owner request carries (the PIN never is stored).
+ * sessionStorage, namespaced by environment, so dashboard.html in the same tab
+ * picks it up and it is gone when the tab closes. */
+const PIN_KEY = 'pos_pin_' + ((window.POS_CONFIG && POS_CONFIG.ENV) || 'x');
+function pinToken() {
+  try {
+    const p = JSON.parse(sessionStorage.getItem(PIN_KEY) || 'null');
+    return p && p.exp > Date.now() ? p.token : '';
+  } catch (e) { return ''; }
+}
+function clearPin() { try { sessionStorage.removeItem(PIN_KEY); } catch (e) { /* ignore */ } }
+// auto-lock: when the 5 minutes are up, put the 🔒 back and hide the courier money again
+setInterval(() => {
+  if (!state.storeDevice) return;
+  let p = null;
+  try { p = JSON.parse(sessionStorage.getItem(PIN_KEY) || 'null'); } catch (e) { /* ignore */ }
+  if (!p || p.exp > Date.now()) return;
+  clearPin();
+  updateDrawer();
+  if (!document.getElementById('courier-earnings').hidden) renderEarningsLocked();
+  document.getElementById('modal-earning').classList.remove('active');
+}, 5000);
+function hasOwnerRights() { return isOwnerUser() || (state.storeDevice && !!pinToken()); }
+
+/** Resolves true when the user may do an owner thing right now (asks for the PIN on the tablet). */
+async function ensureOwner(why) {
+  if (isOwnerUser()) return true;
+  if (!state.storeDevice) { showToast('เฉพาะเจ้าของร้านเท่านั้น'); return false; }
+  if (pinToken()) return true;
+  return askPin(why);
+}
+
+function askPin(why) {
+  return new Promise(resolve => {
+    const modal = document.getElementById('modal-pin');
+    let digits = '';
+    let busy = false;
+    const dots = () => document.querySelectorAll('#pin-dots i').forEach((d, i) => d.classList.toggle('on', i < digits.length));
+    const msg = t => { document.getElementById('pin-msg').textContent = t || ''; };
+    document.getElementById('pin-sub').textContent = why || 'ส่วนนี้สำหรับเจ้าของร้านเท่านั้น';
+    msg(''); dots();
+    const done = ok => { modal.classList.remove('active'); pad.onclick = null; cancel.onclick = null; document.removeEventListener('keydown', onKey); resolve(ok); };
+    const submit = async () => {
+      if (busy || digits.length < 4) { if (digits.length < 4) msg('PIN อย่างน้อย 4 หลัก'); return; }
+      busy = true; msg('กำลังตรวจ...');
+      try {
+        const res = await apiPost('verifyOwnerPin', { client_id: state.clientId, pin: digits }, { timeoutMs: 25000, retries: 1 });
+        if (res.ok && res.pin_token) {
+          sessionStorage.setItem(PIN_KEY, JSON.stringify({ token: res.pin_token, exp: Date.now() + (res.expires_in || 300) * 1000 - 5000 }));
+          updateDrawer();
+          done(true);
+        } else if (res.ok && res.owner) { done(true); }
+        else { digits = ''; dots(); msg(res.error || 'PIN ไม่ถูกต้อง'); modal.querySelector('.pin-box').classList.add('shake'); setTimeout(() => modal.querySelector('.pin-box').classList.remove('shake'), 400); }
+      } catch (err) { msg('ตรวจ PIN ไม่สำเร็จ: ' + (err.message || err)); }
+      busy = false;
+    };
+    const key = k => {
+      if (k === 'del') digits = digits.slice(0, -1);
+      else if (k === 'ok') { submit(); return; }
+      else if (/^\d$/.test(k) && digits.length < 6) digits += k;
+      msg(''); dots();
+      if (digits.length === 6) submit();
+    };
+    const pad = document.getElementById('pin-pad');
+    const cancel = document.getElementById('btn-pin-cancel');
+    const onKey = e => {
+      if (/^\d$/.test(e.key)) key(e.key);
+      else if (e.key === 'Backspace') key('del');
+      else if (e.key === 'Enter') key('ok');
+      else if (e.key === 'Escape') done(false);
+    };
+    pad.onclick = e => { const b = e.target.closest('[data-k]'); if (b) key(b.dataset.k); };
+    cancel.onclick = () => done(false);
+    document.addEventListener('keydown', onKey);
+    modal.classList.add('active');
+  });
+}
+
 function updateDrawer() {
   const nameEl = document.getElementById('drawer-name');
   if (!nameEl) return;
@@ -1302,7 +1512,11 @@ function updateDrawer() {
   document.getElementById('drawer-store').textContent = state.currentStore ? '🏪 ' + state.currentStore.name : 'ยังไม่ได้เลือกร้าน';
   const av = document.getElementById('drawer-avatar');
   av.style.backgroundImage = state.user && state.user.avatar_url ? `url("${state.user.avatar_url}")` : '';
-  document.querySelectorAll('[data-owner-only]').forEach(el => (el.hidden = !isOwnerUser()));
+  // owner items: always for Owner/Admin; on the shop tablet too, behind the PIN (🔒)
+  document.querySelectorAll('[data-owner-only]').forEach(el => {
+    el.hidden = !(isOwnerUser() || state.storeDevice);
+    el.classList.toggle('locked', !!state.storeDevice && !pinToken());
+  });
   const current = (document.querySelector('.page.active') || {}).id;
   const pageOf = { stores: 'page-login', order: 'page-order', history: 'page-history', damage: 'page-damage', 'damage-report': 'page-damage-report' };
   document.querySelectorAll('.drawer-nav [data-nav]').forEach(b => b.classList.toggle('current', pageOf[b.dataset.nav] === current));
@@ -1365,7 +1579,10 @@ function closeStorePick() {
 function navTo(target) {
   closeDrawer();
   if (target === 'stores') { showPage('page-login'); loadCourierEarnings(); return; }
-  if (target === 'dashboard') { window.location.href = 'dashboard.html'; return; }
+  if (target === 'dashboard') {
+    ensureOwner('ใส่ PIN เพื่อเข้า Dashboard').then(ok => { if (ok) window.location.href = 'dashboard.html'; });
+    return;
+  }
   if (target === 'back') { goBack(); return; }
   if (!state.currentStore) { askStoreThen(target); return; }
   if (target === 'order') showPage('page-order');
@@ -1750,7 +1967,7 @@ async function showEarningDetail(courier) {
   document.getElementById('earning-body').innerHTML = '';
   modal.classList.add('active');
   try {
-    const res = await apiGet('getCourierEarningDetail', { client_id: state.clientId, courier });
+    const res = await apiGet('getCourierEarningDetail', { client_id: state.clientId, courier, pin_token: pinToken() });
     if (!res.ok) throw new Error(res.error || 'โหลดไม่สำเร็จ');
     // riders see which orders and how much each paid — not the sale/cost maths
     document.getElementById('earning-sub').textContent = '';

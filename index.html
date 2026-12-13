@@ -73,10 +73,16 @@
     <div class="order-user-name" id="order-user-name"></div>
   </header>
 
-  <div class="product-grid" id="product-grid">
-    <!-- product tiles injected by app.js -->
+  <div class="order-layout">
+  <div class="order-main">
+    <!-- brand tabs: only shown on the tablet (wide) layout -->
+    <nav class="category-tabs" id="category-tabs" aria-label="หมวดสินค้า" hidden></nav>
+    <div class="product-grid" id="product-grid">
+      <!-- product tiles injected by app.js -->
+    </div>
   </div>
 
+  <aside class="order-side">
   <div class="summary-panel">
     <div class="summary-title">สรุปรายการสินค้า</div>
     <div id="summary-lines" class="summary-lines">
@@ -89,6 +95,8 @@
   </div>
 
   <button id="btn-save-order" class="btn-save">บันทึกส่งออเดอร์</button>
+  </aside>
+  </div>
 </section>
 
 <!-- ================= PAGE C: ORDER HISTORY ================= -->
@@ -167,6 +175,8 @@
     <!-- the courier is the app user saving the order; Owner/Admin may pick someone else -->
     <div id="courier-self" class="courier-self"></div>
     <select id="courier-select" class="text-input courier-select" hidden aria-label="บันทึกแทนคนส่ง"></select>
+    <!-- shop tablet: pick who delivers, one big button per courier -->
+    <div id="courier-chips" class="courier-chips" hidden></div>
     <button id="btn-confirm-order" class="btn-save">บันทึกออเดอร์</button>
     <button id="btn-cancel-courier" class="btn-cancel">ยกเลิก</button>
   </div>
@@ -301,6 +311,23 @@
     <div class="modal-sub" id="store-pick-sub"></div>
     <div class="store-grid store-pick-grid" id="store-pick-grid"></div>
     <button id="btn-store-pick-close" class="btn-cancel">ยกเลิก</button>
+  </div>
+</div>
+
+<!-- ================= MODAL: OWNER PIN (shop tablet) ================= -->
+<div id="modal-pin" class="modal-overlay">
+  <div class="modal-box pin-box">
+    <div class="modal-title">🔒 ใส่ PIN เจ้าของร้าน</div>
+    <div class="modal-sub" id="pin-sub">ส่วนนี้สำหรับเจ้าของร้านเท่านั้น</div>
+    <div class="pin-dots" id="pin-dots"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="pin-msg" id="pin-msg"></div>
+    <div class="pin-pad" id="pin-pad">
+      <button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button>
+      <button type="button" data-k="4">4</button><button type="button" data-k="5">5</button><button type="button" data-k="6">6</button>
+      <button type="button" data-k="7">7</button><button type="button" data-k="8">8</button><button type="button" data-k="9">9</button>
+      <button type="button" data-k="del" aria-label="ลบ">⌫</button><button type="button" data-k="0">0</button><button type="button" data-k="ok" class="pin-ok">ตกลง</button>
+    </div>
+    <button id="btn-pin-cancel" class="btn-cancel">ยกเลิก</button>
   </div>
 </div>
 

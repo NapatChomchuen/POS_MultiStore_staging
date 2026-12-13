@@ -130,9 +130,27 @@ async function apiFetch(url, options, { timeoutMs = 30000, retries = 1 } = {}) {
   throw lastErr;
 }
 
+/* Shop tablet ("Store" user): owner rights come from the PIN typed on the
+ * POS page, as a 5-minute token kept in sessionStorage (see pinToken in app.js).
+ * Every request carries it; when it runs out the tablet goes back to the POS. */
+const PIN_KEY = 'pos_pin_' + (window.POS_CONFIG.ENV || 'x');
+function pinEntry() {
+  try { return JSON.parse(sessionStorage.getItem(PIN_KEY) || 'null'); } catch (e) { return null; }
+}
+function pinToken() {
+  const p = pinEntry();
+  return p && p.exp > Date.now() ? p.token : '';
+}
+function lockTablet() {
+  try { sessionStorage.removeItem(PIN_KEY); } catch (e) { /* ignore */ }
+  window.location.href = 'index.html';
+}
+setInterval(() => { const p = pinEntry(); if (p && p.exp <= Date.now()) lockTablet(); }, 5000);
+
 function apiGet(action, params) {
   const url = new URL(GAS_URL);
   url.searchParams.set('action', action);
+  if (pinToken()) url.searchParams.set('pin_token', pinToken());
   Object.entries(params || {}).forEach(([k, v]) => url.searchParams.set(k, v));
   return apiFetch(url.toString(), {});
 }
@@ -141,7 +159,7 @@ function apiPost(action, payload, opts) {
   return apiFetch(GAS_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(Object.assign({ action, client_id: state.clientId }, payload)),
+    body: JSON.stringify(Object.assign({ action, client_id: state.clientId, pin_token: pinToken() }, payload)),
   }, opts);
 }
 
@@ -158,7 +176,8 @@ function setUpdated() {
 function applyData(data) {
   state.data = data;
   state.loadedAt = Date.now();
-  try { localStorage.setItem(LOCAL_KEY, JSON.stringify(data)); } catch (e) { /* quota / private mode */ }
+  // never keep a copy on the shop tablet: staff could open it without the PIN
+  if (!pinEntry()) { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(data)); } catch (e) { /* quota / private mode */ } }
   render();
 }
 
@@ -174,6 +193,7 @@ async function load({ fresh = false } = {}) {
     const params = { client_id: state.clientId };
     if (fresh) params.fresh = '1';
     const res = await apiGet('getDashboard', params);
+    if (res.need_pin) { lockTablet(); return; } // shop tablet: PIN missing or expired
     if (res.not_owner) {
       state.data = null;
       try { localStorage.removeItem(LOCAL_KEY); } catch (e) { /* ignore */ }
@@ -1292,7 +1312,7 @@ function init() {
   bindEvents();
   try {
     const cached = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null');
-    if (cached) { state.data = cached; render(); } // show the last copy instantly, then refresh
+    if (cached && !pinEntry()) { state.data = cached; render(); } // show the last copy instantly, then refresh
   } catch (e) { /* ignore */ }
   load();
 }
