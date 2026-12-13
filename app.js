@@ -1014,13 +1014,17 @@ function renderCourierOptions() {
     select.hidden = true;
     return;
   }
+  // owner: tap a courier, same as tapping products (no dropdown); "me" is picked to start with
+  state.pickedCourierId = '';
   self.hidden = false;
   self.innerHTML = '<span class="muted">Record under courier:</span>';
-  select.hidden = false;
+  select.hidden = true;
   const mine = myCourierName();
   const opts = [{ client_id: '', courier: mine + ' (me)' }]
     .concat(choices.filter(c => c.courier !== mine));
-  select.innerHTML = opts.map(c => `<option value="${escapeHtml(c.client_id)}">${escapeHtml(c.courier)}</option>`).join('');
+  chips.hidden = false;
+  chips.innerHTML = opts.map(c =>
+    `<button type="button" class="courier-chip${c.client_id === '' ? ' active' : ''}" data-courier-id="${escapeHtml(c.client_id)}">${ic('bike')} ${escapeHtml(c.courier)}</button>`).join('');
 }
 
 function confirmOrder() {
@@ -1030,12 +1034,11 @@ function confirmOrder() {
     document.getElementById('customer-search').focus();
     return;
   }
-  const select = document.getElementById('courier-select');
   if (state.storeDevice && !state.pickedCourierId) {
     showToast('Pick the courier first');
     return;
   }
-  const pickedId = state.storeDevice ? state.pickedCourierId : (select.hidden ? '' : select.value);
+  const pickedId = state.pickedCourierId || ''; // '' = the signed-in courier (not used on the shop tablet)
   const picked = pickedId ? (state.courierChoices || []).find(c => c.client_id === pickedId) : null;
   state.pendingCourier = picked ? picked.courier : myCourierName();
   state.pendingCourierClientId = pickedId;
