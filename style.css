@@ -882,7 +882,7 @@ body.net-busy .net-bar { opacity: 1; animation: net-move 1.1s ease-in-out infini
 @keyframes pin-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
 
 @media (min-width: 1000px) and (orientation: landscape) {
-  :root { --side-w: 232px; --bill-w: 380px; }
+  :root { --side-w: 208px; --bill-w: 340px; }
   body { background: #F6F5FB; }
 
   /* the ☰ menu becomes a permanent left sidebar */
@@ -930,8 +930,8 @@ body.net-busy .net-bar { opacity: 1; animation: net-move 1.1s ease-in-out infini
 
   #page-order .product-grid {
     flex: 1; min-height: 0; overflow-y: auto; align-content: start;
-    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-    gap: 16px; margin: 0; padding: 4px 4px 12px;
+    grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+    gap: 14px; margin: 0; padding: 4px 4px 12px;
   }
   #page-order .product-tile {
     background: #fff; border-radius: 18px; padding: 10px 10px 12px;
