@@ -54,13 +54,55 @@ ok(dsY && dsY.orders === 1 && dsY.revenue === 100 && dsY.voided === 1, 'DailySta
 console.log('3. users / owner gate');
 const reg = post({ action: 'registerUser', client_id: 'CID-owner', name: 'เจ้าของ', permission: 'Owner' });
 ok(reg.ok && reg.user.permission === 'Staff', 'a phone cannot register itself as Owner');
+ok(reg.device_state === 'pending' && reg.device_code === 'WNER', 'a new phone starts as pending, with a short device code');
 post({ action: 'registerUser', client_id: 'CID-rider', name: 'ไนซ์' });
+
+console.log('3b. device approval');
+ok(main.getSheetByName('Users').data[0].includes('status'), 'Users has a status column');
+const bootPending = get({ action: 'getBootstrap', client_id: 'CID-rider' });
+ok(bootPending.ok && bootPending.device_state === 'pending' && bootPending.stores.length === 0
+  && Object.keys(bootPending.inventory).length === 0 && bootPending.customers.length === 0, 'pending phone: bootstrap has no stores / stock / customers');
+const bootStranger = get({ action: 'getBootstrap', client_id: 'CID-nobody' });
+ok(bootStranger.device_state === 'unregistered' && bootStranger.stores.length === 0 && !bootStranger.user, 'unknown phone: nothing either');
+ok(get({ action: 'getBootstrap' }).stores.length === 0, 'no client_id at all: nothing');
+for (const a of ['getCustomers', 'getOrders', 'getInventory', 'getCouriers', 'getStores', 'getDamageReports', 'getLineOrders']) {
+  const res = get({ action: a, store_id: 'shop_a' });
+  ok(!res.ok && res.not_approved && !res.customers && !res.orders && !res.items, `${a} without a client_id is refused`);
+}
+let pend = get({ action: 'getOrders', store_id: 'shop_a', client_id: 'CID-rider' });
+ok(!pend.ok && pend.not_approved && pend.device_state === 'pending', 'pending phone cannot read orders');
+pend = post({ action: 'submitOrder', store_id: 'shop_a', client_id: 'CID-rider', items: [{ item_id: 'a3', qty: 1 }], client_uid: 'P-1' });
+ok(!pend.ok && pend.not_approved, 'pending phone cannot save an order');
+ok(!post({ action: 'verifyOwnerPin', client_id: 'CID-rider', pin: '1' }).ok, 'pending phone cannot try the PIN');
+ok(post({ action: 'registerUser', client_id: 'CID-rider', name: 'ไนซ์' }).device_state === 'pending', 're-registering does not approve itself');
+ok(get({ action: 'lineMenu', store_id: 'shop_a' }).ok, 'the public LINE menu stays open');
+ok(get({ action: 'ping' }).ok, 'ping stays open');
+
 let d = get({ action: 'getDashboard', client_id: 'CID-owner' });
-ok(!d.ok && d.not_owner, 'dashboard refused before promotion');
+ok(!d.ok && d.not_approved, 'dashboard refused to a pending phone');
 setCell('Users', 'client_id', 'CID-owner', 'permission', 'Owner');
+ok(get({ action: 'getBootstrap', client_id: 'CID-owner' }).device_state === 'approved', 'Owner permission counts as approved even with status pending');
+const devs = get({ action: 'getDashboard', client_id: 'CID-owner' }).dashboard.devices;
+ok(devs[0].client_id === 'CID-rider' && devs[0].state === 'pending' && !('avatar_url' in devs[0]), 'dashboard lists devices, pending first, no avatar photos');
+const setDev = (target, status, by) => post({ action: 'setDeviceStatus', client_id: by || 'CID-owner', client_uid: 'D-' + Math.random(), target_client_id: target, status });
+ok(!setDev('CID-owner', 'revoked').ok, 'owner cannot change their own device');
+ok(!setDev('CID-nope', 'approved').ok, 'unknown device refused');
+ok(!setDev('CID-rider', 'owner').ok, 'only approved / revoked accepted');
+const ap = setDev('CID-rider', 'approved');
+ok(ap.ok && ap.dashboard.devices.find(x => x.client_id === 'CID-rider').state === 'approved', 'owner approves the rider (fresh list returned)');
+ok(get({ action: 'getBootstrap', client_id: 'CID-rider' }).stores.length === 2, 'approved phone gets the stores');
+ok(!setDev('CID-owner', 'approved', 'CID-rider').ok, 'staff cannot approve devices');
+setDev('CID-rider', 'revoked');
+const rv = get({ action: 'getOrders', store_id: 'shop_a', client_id: 'CID-rider' });
+ok(!rv.ok && rv.device_state === 'revoked', 'revoked phone is locked out at once');
+ok(get({ action: 'getBootstrap', client_id: 'CID-rider' }).device_state === 'revoked', 'bootstrap tells it it was revoked');
+setDev('CID-rider', 'approved');
+d = get({ action: 'getDashboard', client_id: 'CID-owner' });
 d = get({ action: 'getDashboard', client_id: 'CID-owner' });
 ok(d.ok && d.dashboard.stores.length === 2, 'Owner gets the dashboard');
 setCell('Users', 'client_id', 'CID-rider', 'permission', 'Admin');
+
+ok(!setDev('CID-rider', 'revoked').ok, 'an owner/admin device cannot be revoked from the dashboard');
 ok(get({ action: 'getDashboard', client_id: 'CID-rider' }).ok, '"Admin" (v1 owner label) also counts as owner');
 setCell('Users', 'client_id', 'CID-rider', 'permission', 'Staff');
 ok(!post({ action: 'receiveStock', client_id: 'CID-rider', item_id: 'a3', qty: 5 }).ok, 'Staff cannot change stock');
@@ -97,7 +139,7 @@ const t = api.bkk_();
 own('saveStoreHours', { store_id: 'shop_a', rows: [0, 1, 2, 3, 4, 5, 6].map(day => ({ day, open_time: '08:00', close_time: '20:00', closed: day === t.dow })) });
 const o4 = order([I('a5', 1)], 'U-o4');
 ok(o4.ok && o4.after_hours === true, 'order saved on a closed day gets after_hours');
-const hist = get({ action: 'getOrders', store_id: 'shop_a', limit: 10 });
+const hist = get({ action: 'getOrders', store_id: 'shop_a', limit: 10, client_id: 'CID-rider' });
 ok(hist.orders[0].after_hours === true && hist.orders.find(x => x.order_id === o2.order_id).outsourced, 'rider history returns both labels');
 own('addHoliday', { date: today, store_id: '*', note: 'ทดสอบ' });
 ok(api.storeOpenState_(api.readHours_(main), 'shop_b', new Date()).reason === 'holiday', 'holiday closes every store');
@@ -109,8 +151,8 @@ ok(api.storeOpenState_(cfgN, 's', new Date('2026-11-16T03:00:00+07:00')).open ==
 
 console.log('6. void');
 const beforeVoid = stock('a3');
-ok(post({ action: 'voidOrder', store_id: 'shop_a', order_id: o1.order_id }).ok && stock('a3') === beforeVoid + 6, 'void puts the 6 packs back');
-ok(post({ action: 'voidOrder', store_id: 'shop_a', order_id: o1.order_id }).already && stock('a3') === beforeVoid + 6, 'voiding twice does nothing more');
+ok(post({ action: 'voidOrder', store_id: 'shop_a', order_id: o1.order_id, client_id: 'CID-rider' }).ok && stock('a3') === beforeVoid + 6, 'void puts the 6 packs back');
+ok(post({ action: 'voidOrder', store_id: 'shop_a', order_id: o1.order_id, client_id: 'CID-rider' }).already && stock('a3') === beforeVoid + 6, 'voiding twice does nothing more');
 
 console.log('7. damaged goods');
 const a4before = stock('a4');
@@ -264,6 +306,8 @@ console.log('16. courier = app user, courier_name mapping, earnings ⓘ');
 ok(main.getSheetByName('Users').data[0].includes('courier_name'), 'setupV2 added Users.courier_name');
 post({ action: 'registerUser', client_id: 'CID-f1', name: 'F เอง' });
 post({ action: 'registerUser', client_id: 'CID-f2', name: 'F เอง' }); // same person, second phone
+ok(!get({ action: 'getBootstrap', client_id: 'CID-owner' }).courier_choices.some(c => c.courier === 'F เอง'), 'a pending phone is not offered as a courier');
+setDev('CID-f1', 'approved'); setDev('CID-f2', 'approved');
 setCell('Users', 'client_id', 'CID-f1', 'courier_name', 'เอฟ');
 setCell('Users', 'client_id', 'CID-f2', 'courier_name', 'เอฟ');
 // an old unpaid order under the old courier name "เอฟ"
@@ -289,7 +333,7 @@ const eOwner = get({ action: 'getCourierEarnings', client_id: 'CID-owner' }).ear
 const eF = get({ action: 'getCourierEarnings', client_id: 'CID-f1' }).earnings;
 ok(eOwner.length >= 3 && eOwner.some(e => e.courier === 'เอฟ') && eOwner.some(e => e.courier === 'ไนซ์'), 'owner sees every courier');
 ok(eF.length === 1 && eF[0].courier === 'เอฟ', 'F sees only their own total (old + new orders under "เอฟ" together)');
-ok(get({ action: 'getCourierEarnings' }).earnings.length === 0, 'no client_id: nothing shown');
+ok(!get({ action: 'getCourierEarnings' }).earnings && get({ action: 'getCourierEarnings' }).not_approved, 'no client_id: refused, nothing shown');
 
 const det = get({ action: 'getCourierEarningDetail', client_id: 'CID-f2', courier: 'เอฟ' });
 ok(det.ok && Math.abs(det.total - eF[0].total) < 0.01, `ⓘ breakdown total = panel total (${det.total})`);
@@ -317,6 +361,7 @@ ok(!post({ action: 'reportDamage', client_id: 'CID-rider', store_id: 'shop_a', r
 
 console.log('17. Store device (shared tablet) + owner PIN');
 post({ action: 'registerUser', client_id: 'CID-tab', name: 'แท็บเล็ตหน้าร้าน' });
+setDev('CID-tab', 'approved');
 setCell('Users', 'client_id', 'CID-tab', 'permission', 'Store');
 ok(main.getSheetByName('Inventory').data[0].includes('category'), 'setupV2 added Inventory.category');
 const bootTab = get({ action: 'getBootstrap', client_id: 'CID-tab' });
@@ -355,7 +400,7 @@ ok(main.getSheetByName('Orders_shop_a').data[0].includes('payment_method'), 'Ord
 const rowOf = uid => sheetObjs('Orders_shop_a').find(r => r.client_uid === uid);
 ok(rowOf('P-1').payment_method === 'โอน' && rowOf('P-2').payment_method === 'เงินสด', 'transfer / cash stored as โอน / เงินสด');
 ok(rowOf('P-3').payment_method === '', 'unknown payment method stored blank');
-const histP = get({ action: 'getOrders', store_id: 'shop_a', limit: 10 }).orders;
+const histP = get({ action: 'getOrders', store_id: 'shop_a', limit: 10, client_id: 'CID-rider' }).orders;
 ok(histP.some(o => o.payment_method === 'โอน') && histP.some(o => o.payment_method === 'เงินสด'), 'history shows the payment method');
 
 console.log('19. LINE orders (LIFF page -> POS confirm)');

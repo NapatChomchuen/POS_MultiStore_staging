@@ -110,20 +110,28 @@ async function apiFetchInner(url, options, { timeoutMs = API_TIMEOUT_MS, retries
   throw lastErr;
 }
 
+/** Any refused call (device not approved / revoked) shows the waiting screen. */
+function checkDeviceGate(res) {
+  if (res && res.not_approved) showDeviceGate(res.device_state);
+  return res;
+}
+
 async function apiGet(action, params, opts) {
   const url = new URL(GAS_URL);
   url.searchParams.set('action', action);
+  // every shop-side call must say which device is asking (device approval)
+  if (state.clientId) url.searchParams.set('client_id', state.clientId);
   Object.entries(params || {}).forEach(([k, v]) => url.searchParams.set(k, v));
-  return apiFetch(url.toString(), {}, opts);
+  return checkDeviceGate(await apiFetch(url.toString(), {}, opts));
 }
 
 async function apiPost(action, payload, opts) {
-  return apiFetch(GAS_URL, {
+  return checkDeviceGate(await apiFetch(GAS_URL, {
     method: 'POST',
     // text/plain avoids a CORS preflight against Apps Script
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ action, ...payload }),
-  }, opts);
+    body: JSON.stringify({ action, client_id: state.clientId, ...payload }),
+  }, opts));
 }
 
 /* ---------------- Toast ---------------- */
@@ -233,6 +241,60 @@ function applyBootstrap(res) {
     renderProfile();
   } else {
     openNewUserModal();
+  }
+  state.deviceCode = res.device_code || state.deviceCode || '';
+  if (res.user && res.device_state && res.device_state !== 'approved') showDeviceGate(res.device_state);
+  else hideDeviceGate();
+}
+
+/* ---------------- Device approval ----------------
+ * A new phone registers as "pending" and sees nothing until the owner approves
+ * it in the Dashboard (Devices). This screen covers the app until then. */
+let deviceGateTimer = null;
+
+function showDeviceGate(deviceState) {
+  if (deviceState === 'unregistered') { openNewUserModal(); return; }
+  const revoked = deviceState === 'revoked';
+  const gate = document.getElementById('device-gate');
+  document.getElementById('device-gate-title').textContent = revoked ? 'This phone has been removed' : 'Waiting for approval';
+  document.getElementById('device-gate-sub').textContent = revoked
+    ? 'The owner removed access for this phone. Ask the owner if this is a mistake.'
+    : 'Ask the owner to approve this phone in the Dashboard → Devices. รอเจ้าของร้านอนุมัติเครื่องนี้';
+  document.getElementById('device-gate-icon').classList.toggle('revoked', revoked);
+  document.getElementById('device-gate-name').textContent = (state.user && state.user.name) || '';
+  document.getElementById('device-gate-code').textContent = state.deviceCode || '----';
+  gate.hidden = false;
+  document.body.classList.add('device-locked');
+  clearInterval(deviceGateTimer);
+  // while waiting, look again once a minute (only while the screen is on)
+  if (!revoked) deviceGateTimer = setInterval(() => { if (!document.hidden) recheckDevice(true); }, 60000);
+}
+
+function hideDeviceGate() {
+  clearInterval(deviceGateTimer);
+  deviceGateTimer = null;
+  document.getElementById('device-gate').hidden = true;
+  document.body.classList.remove('device-locked');
+}
+
+async function recheckDevice(quiet) {
+  const btn = document.getElementById('btn-device-recheck');
+  const note = document.getElementById('device-gate-note');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  if (!quiet) btn.innerHTML = '<span class="spinner spinner-btn"></span>Checking...';
+  try {
+    const res = await apiGet('getBootstrap', {});
+    if (res && res.ok) {
+      applyBootstrap(res);
+      if (res.device_state === 'approved') { showToast('Approved — welcome!'); loadCourierEarnings({ force: true }); }
+      else if (!quiet) note.textContent = 'Not approved yet — checked ' + new Date().toTimeString().slice(0, 5);
+    }
+  } catch (err) {
+    if (!quiet) note.textContent = 'Could not reach the server — try again';
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = 'Check again';
   }
 }
 
@@ -361,10 +423,12 @@ async function confirmNewUser() {
     payload.avatar_base64 = state.pendingAvatar.base64;
     payload.avatar_mime = state.pendingAvatar.mime;
   }
-  const { user } = await apiPost('registerUser', payload);
-  state.user = user;
+  const res = await apiPost('registerUser', payload);
+  state.user = res.user;
+  state.deviceCode = res.device_code || '';
   renderProfile();
   document.getElementById('modal-newuser').classList.remove('active');
+  if (res.device_state && res.device_state !== 'approved') showDeviceGate(res.device_state);
 }
 
 /* ---------------- Profile / avatar photo picking ---------------- */
@@ -1333,6 +1397,7 @@ async function voidOrder(orderId) {
 
 /* ---------------- Event bindings ---------------- */
 function bindEvents() {
+  document.getElementById('btn-device-recheck').addEventListener('click', () => recheckDevice(false));
   document.getElementById('btn-confirm-name').addEventListener('click', confirmNewUser);
 
   document.getElementById('pay-methods').addEventListener('click', e => {

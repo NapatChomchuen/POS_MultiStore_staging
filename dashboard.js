@@ -150,6 +150,7 @@ setInterval(() => { const p = pinEntry(); if (p && p.exp <= Date.now()) lockTabl
 function apiGet(action, params) {
   const url = new URL(GAS_URL);
   url.searchParams.set('action', action);
+  if (state.clientId) url.searchParams.set('client_id', state.clientId);
   if (pinToken()) url.searchParams.set('pin_token', pinToken());
   Object.entries(params || {}).forEach(([k, v]) => url.searchParams.set(k, v));
   return apiFetch(url.toString(), {});
@@ -397,7 +398,7 @@ function orderFlags(o) {
 }
 
 /* ---------------- side drawer (☰): the dashboard's sections ---------------- */
-const TAB_TITLE = { overview: 'ภาพรวม', stock: 'สต็อก', damage: 'ของเสียหาย', hours: 'เวลาเปิด-ปิด', linejs: 'LineJs', system: 'ระบบ' };
+const TAB_TITLE = { overview: 'ภาพรวม', stock: 'สต็อก', damage: 'ของเสียหาย', devices: 'เครื่องที่ใช้งาน', hours: 'เวลาเปิด-ปิด', linejs: 'LineJs', system: 'ระบบ' };
 
 function updateDrawer() {
   document.getElementById('dash-section').textContent = TAB_TITLE[state.tab] || TAB_TITLE.overview; // short: fits one line on a phone
@@ -406,6 +407,14 @@ function updateDrawer() {
   const badge = document.getElementById('badge-damage');
   badge.hidden = !pending;
   badge.textContent = pending;
+  const waiting = pendingDevices().length;
+  const db = document.getElementById('badge-devices');
+  db.hidden = !waiting;
+  db.textContent = waiting;
+}
+
+function pendingDevices() {
+  return state.data ? (state.data.devices || []).filter(x => x.state === 'pending') : [];
 }
 
 function openDrawer() {
@@ -428,7 +437,7 @@ function render() {
   updateDrawer();
   if (!state.data) return;
   const main = document.getElementById('main');
-  const views = { overview: renderOverview, stock: renderStock, damage: renderDamage, hours: renderHours, linejs: renderLineJs, system: renderSystem };
+  const views = { overview: renderOverview, stock: renderStock, damage: renderDamage, devices: renderDevices, hours: renderHours, linejs: renderLineJs, system: renderSystem };
   main.innerHTML = (views[state.tab] || renderOverview)();
 }
 
@@ -483,6 +492,8 @@ function renderOverview() {
     alerts.push(`<div class="alert warning"><span>⏳ คนส่งแจ้งสินค้าเสียหาย รอคุณตรวจ ${pendingDamage.length} รายการ</span><button class="btn small" data-act="goto" data-id="damage">ตรวจ</button></div>`);
   }
   const recentErr = (d.errors || []).filter(e => e.timestamp.slice(0, 10) === today);
+  const waitingDevices = pendingDevices();
+  if (waitingDevices.length) alerts.push(`<div class="alert warning"><span>📱 มีเครื่องใหม่รออนุมัติ ${waitingDevices.length} เครื่อง</span><button class="btn small" data-act="goto" data-id="devices">ดู</button></div>`);
   if (recentErr.length) alerts.push(`<div class="alert info"><span>🛠 วันนี้ระบบบันทึกข้อผิดพลาด ${recentErr.length} รายการ</span><button class="btn small" data-act="goto" data-id="system">ดู</button></div>`);
 
   // ---- trend chart
@@ -944,6 +955,41 @@ function scheduleConfirmRefresh(tries = 4) {
 }
 
 /* ---------------- tab: system ---------------- */
+/* ---------------- tab: devices (who may use the POS) ---------------- */
+function renderDevices() {
+  const list = state.data.devices || [];
+  const label = { pending: ['wait', 'รออนุมัติ'], approved: ['ok', 'ใช้งานได้'], revoked: ['off', 'ถอนสิทธิ์แล้ว'] };
+  const row = x => {
+    const [cls, text] = label[x.state] || ['', x.state];
+    const me = x.client_id === state.clientId;
+    const btns = me ? '<span class="small muted">เครื่องนี้</span>'
+      : x.owner ? '<span class="small muted">เจ้าของร้าน</span>'
+      : x.state === 'approved' ? `<button class="btn small danger" data-act="device-revoke" data-id="${esc(x.client_id)}" data-name="${esc(x.name)}">ถอนสิทธิ์</button>`
+      : `<button class="btn small primary" data-act="device-approve" data-id="${esc(x.client_id)}" data-name="${esc(x.name)}">✓ อนุมัติ</button>`
+        + (x.state === 'pending' ? ` <button class="btn small" data-act="device-revoke" data-id="${esc(x.client_id)}" data-name="${esc(x.name)}">ไม่อนุมัติ</button>` : '');
+    return `
+      <div class="list-item device-item ${cls}">
+        <div class="top"><b>${esc(x.name || '-')}</b><span class="pill ${cls}">${text}</span></div>
+        <div class="meta">รหัสเครื่อง <b class="device-code">${esc(x.code)}</b> · ${esc(x.permission || 'Staff')}
+          · ลงทะเบียน ${esc(String(x.created_at || '').slice(0, 16))}${x.last_seen ? ' · ใช้ล่าสุด ' + esc(String(x.last_seen).slice(0, 16)) : ''}</div>
+        <div class="btn-row">${btns}</div>
+      </div>`;
+  };
+  const pending = list.filter(x => x.state === 'pending');
+  const rest = list.filter(x => x.state !== 'pending');
+  return `
+    <div class="section">
+      <div class="section-head"><h2>รออนุมัติ</h2></div>
+      <p class="small muted">เครื่องใหม่ที่เปิดแอปแล้วลงชื่อ จะใช้งานไม่ได้จนกว่าคุณจะกดอนุมัติ — เช็ค <b>รหัสเครื่อง</b> ให้ตรงกับที่ขึ้นบนมือถือเครื่องนั้นก่อนอนุมัติ</p>
+      <div class="card list">${pending.map(row).join('') || '<div class="muted small">ไม่มีเครื่องรออนุมัติ 👍</div>'}</div>
+    </div>
+    <div class="section">
+      <div class="section-head"><h2>เครื่องทั้งหมด</h2></div>
+      <div class="card list">${rest.map(row).join('') || '<div class="muted small">-</div>'}</div>
+      <p class="small muted">ถอนสิทธิ์แล้ว เครื่องนั้นจะใช้งานไม่ได้ทันที (เช่น พนักงานลาออก หรือมือถือหาย) กดอนุมัติใหม่ได้ภายหลัง · เปลี่ยน permission (Staff / Store / Owner) ยังแก้ในชีต Users เหมือนเดิม</p>
+    </div>`;
+}
+
 function renderSystem() {
   const d = state.data;
   const m = d.maintenance || {};
@@ -1188,6 +1234,16 @@ function bindEvents() {
       if (confirm('ไม่อนุมัติรายการนี้? สต็อกจะไม่ถูกตัด')) ownerAction('rejectDamage', { damage_id: id }, 'ไม่อนุมัติรายการแล้ว').catch(() => {});
     }
     else if (act === 'damage-photo') showDamagePhoto(id);
+    else if (act === 'device-approve') {
+      if (confirm(`อนุมัติเครื่องของ "${el.dataset.name}" ให้ใช้งานได้?`)) {
+        ownerAction('setDeviceStatus', { target_client_id: id, status: 'approved' }, 'อนุมัติแล้ว').catch(() => {});
+      }
+    }
+    else if (act === 'device-revoke') {
+      if (confirm(`ถอนสิทธิ์เครื่องของ "${el.dataset.name}"? เครื่องนั้นจะใช้งานไม่ได้ทันที`)) {
+        ownerAction('setDeviceStatus', { target_client_id: id, status: 'revoked' }, 'ถอนสิทธิ์แล้ว').catch(() => {});
+      }
+    }
     else if (act === 'earning-info') showEarningDetail(id);
     else if (act === 'void-damage') {
       if (confirm('ยกเลิกรายการเสียหายนี้? ระบบจะคืนสต็อกที่ตัดไปให้')) ownerAction('voidDamage', { damage_id: id }, 'ยกเลิกรายการแล้ว').catch(() => {});

@@ -277,6 +277,22 @@
   </div>
 </div>
 
+<!-- device approval: a phone the owner has not approved (or has revoked) sees only this -->
+<div id="device-gate" class="device-gate" hidden>
+  <div class="device-gate-box">
+    <div class="device-gate-icon" id="device-gate-icon"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></div>
+    <div class="modal-title" id="device-gate-title">Waiting for approval</div>
+    <div class="modal-sub" id="device-gate-sub">Ask the owner to approve this phone in the Dashboard.</div>
+    <div class="device-gate-who">
+      <span id="device-gate-name"></span>
+      <span class="device-gate-code-label">Device code</span>
+      <b class="device-gate-code" id="device-gate-code">----</b>
+    </div>
+    <button id="btn-device-recheck" class="btn-save">Check again</button>
+    <div class="device-gate-note" id="device-gate-note"></div>
+  </div>
+</div>
+
 <!-- ================= PAGE D: REPORT DAMAGED GOODS ================= -->
 <section id="page-damage" class="page">
   <header class="order-header">

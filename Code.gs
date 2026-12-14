@@ -644,6 +644,9 @@ function setupV2() {
   // so old orders under the old courier names and new ones add up together.
   // Blank = use the user's own name.
   addColumnIfMissing_(ss.getSheetByName(SHEET_USERS), 'courier_name');
+  // device approval (see DEVICE APPROVAL): blank = approved, so every phone
+  // that is already registered keeps working
+  addColumnIfMissing_(ss.getSheetByName(SHEET_USERS), 'status');
 
   ss.getSheets().forEach(sh => {
     if (sh.getName().indexOf(ORDERS_PREFIX) === 0) {
@@ -1522,11 +1525,13 @@ function courierChoices_(ss) {
   const n = sh.getLastRow() - 1;
   const read = (name) => (col(name) > -1 ? sh.getRange(2, col(name) + 1, n, 1).getValues().map(r => r[0]) : new Array(n).fill(''));
   const ids = read('client_id'), names = read('name'), cnames = read('courier_name'), perms = read('permission');
+  const statuses = read('status');
   const seen = {};
   const out = [];
   ids.forEach((id, i) => {
     if (!String(id || '').trim()) return;
     if (String(perms[i] || '').trim().toLowerCase() === 'store') return; // a shop device is not a courier
+    if (!isApprovedStatus_(statuses[i])) return;                         // nor a phone waiting for approval
     const courier = String(cnames[i] || '').trim() || String(names[i] || '').trim();
     if (!courier || seen[courier]) return;
     seen[courier] = true;
@@ -1626,6 +1631,98 @@ function isStoreDevice_(user) {
   return String((user && user.permission) || '').trim().toLowerCase() === 'store';
 }
 
+/** ================== DEVICE APPROVAL ==================
+ *  Anyone who opens the web app can register, but a new device starts as
+ *  "pending" and sees nothing until the owner approves it on the dashboard.
+ *  Users.status: blank or "approved" = allowed (blank keeps phones registered
+ *  before this existed working), "pending", "revoked". Owner/Admin rows are
+ *  never locked out by status, so the owner cannot shut themselves out. */
+const DEVICE_PENDING = 'pending';
+const DEVICE_REVOKED = 'revoked';
+const DEVICE_APPROVED = 'approved';
+
+function isApprovedStatus_(status) {
+  const s = String(status || '').trim().toLowerCase();
+  return s === '' || s === DEVICE_APPROVED;
+}
+
+function isMember_(user) {
+  return !!user && (isOwner_(user) || isApprovedStatus_(user.status));
+}
+
+/** 'approved' | 'pending' | 'revoked' | 'unregistered' */
+function deviceState_(user) {
+  if (!user) return 'unregistered';
+  if (isMember_(user)) return DEVICE_APPROVED;
+  return String(user.status).trim().toLowerCase() === DEVICE_REVOKED ? DEVICE_REVOKED : DEVICE_PENDING;
+}
+
+/** Every shop-side read and write goes through this (see MEMBER_GET / MEMBER_POST). */
+function requireMember_(ss, clientId) {
+  const user = clientId ? findUser_(ss, clientId) : null;
+  if (!isMember_(user)) {
+    const st = deviceState_(user);
+    const err = new Error(st === DEVICE_REVOKED ? 'เครื่องนี้ถูกถอนสิทธิ์แล้ว'
+      : st === DEVICE_PENDING ? 'เครื่องนี้รอเจ้าของร้านอนุมัติ' : 'เครื่องนี้ยังไม่ได้ลงทะเบียน');
+    err.notMember = true;
+    err.deviceState = st;
+    throw err;
+  }
+  return user;
+}
+
+/** Owner: approve / revoke another device. */
+function setDeviceStatus_(ss, body, owner) {
+  const target = String(body.target_client_id || '');
+  const status = String(body.status || '');
+  if ([DEVICE_APPROVED, DEVICE_REVOKED].indexOf(status) === -1) return { ok: false, error: 'สถานะไม่ถูกต้อง' };
+  if (!target || target === String(owner.client_id)) return { ok: false, error: 'เปลี่ยนสถานะเครื่องตัวเองไม่ได้' };
+  return withLock_(() => {
+    const sh = ss.getSheetByName(SHEET_USERS);
+    addColumnIfMissing_(sh, 'status');
+    const headers = headersOf_(sh);
+    const last = sh.getLastRow();
+    if (last < 2) return { ok: false, error: 'ไม่พบเครื่องนี้' };
+    const ids = sh.getRange(2, headers.indexOf('client_id') + 1, last - 1, 1).getValues();
+    const i = ids.findIndex(r => String(r[0]) === target);
+    if (i === -1) return { ok: false, error: 'ไม่พบเครื่องนี้' };
+    const perm = String(sh.getRange(i + 2, headers.indexOf('permission') + 1).getValues()[0][0] || '').trim().toLowerCase();
+    if (status === DEVICE_REVOKED && (perm === 'owner' || perm === 'admin')) {
+      return { ok: false, error: 'ถอนสิทธิ์เครื่องเจ้าของร้านไม่ได้ (เปลี่ยน permission ในชีตก่อน)' };
+    }
+    sh.getRange(i + 2, headers.indexOf('status') + 1).setValue(status);
+    return { ok: true };
+  });
+}
+
+/** Owner dashboard: every registered device, without the avatar photos
+ *  (they are large base64 cells) — pending ones first. */
+function listDevices_(ss) {
+  const sh = ss.getSheetByName(SHEET_USERS);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const headers = headersOf_(sh);
+  const n = sh.getLastRow() - 1;
+  const read = (name) => (headers.indexOf(name) > -1 ? sh.getRange(2, headers.indexOf(name) + 1, n, 1).getValues().map(r => r[0]) : new Array(n).fill(''));
+  const ids = read('client_id'), names = read('name'), perms = read('permission'), statuses = read('status');
+  const created = read('created_at'), seen = read('last_seen');
+  const order = { pending: 0, approved: 1, revoked: 2 };
+  return ids.map((id, i) => {
+    if (!String(id || '').trim()) return null;
+    const user = { client_id: String(id), permission: perms[i], status: statuses[i] };
+    return {
+      client_id: String(id), code: deviceCode_(id), name: String(names[i] || ''), permission: String(perms[i] || ''),
+      state: deviceState_(user), owner: isOwner_(user),
+      created_at: formatTimestamp_(created[i]), last_seen: formatTimestamp_(seen[i]),
+    };
+  }).filter(Boolean).sort((a, b) => order[a.state] - order[b.state] || String(b.created_at).localeCompare(String(a.created_at)));
+}
+
+/** Short code shown on the waiting phone and on the dashboard, so the owner
+ *  can tell which phone is asking. */
+function deviceCode_(clientId) {
+  return String(clientId || '').replace(/[^a-z0-9]/gi, '').slice(-4).toUpperCase();
+}
+
 const PIN_TTL_SEC = 300;     // one PIN entry unlocks owner functions for 5 minutes
 const PIN_MAX_FAILS = 5;     // then the device is locked out for PIN_LOCK_SEC
 const PIN_LOCK_SEC = 300;
@@ -1673,6 +1770,7 @@ function verifyOwnerPin_(ss, body) {
 function registerUser_(ss, body) {
   return withLock_(() => {
     const sh = ss.getSheetByName(SHEET_USERS);
+    addColumnIfMissing_(sh, 'status'); // a new row must never land without a status
     const headers = headersOf_(sh);
     let user = findUser_(ss, body.client_id);
     const avatarUrl = body.avatar_base64 ? buildAvatarDataUri_(body.avatar_base64, body.avatar_mime) : (user ? user.avatar_url : '');
@@ -1684,9 +1782,11 @@ function registerUser_(ss, body) {
         if (h === 'permission') return 'Staff';
         if (h === 'created_at' || h === 'last_seen') return nowIso_();
         if (h === 'avatar_url') return avatarUrl || '';
+        if (h === 'status') return DEVICE_PENDING;
         return '';
       }));
-      return { ok: true, user: { client_id: body.client_id, name: body.name || 'ผู้ใช้งาน', permission: 'Staff', avatar_url: avatarUrl || '' } };
+      return { ok: true, device_state: DEVICE_PENDING, device_code: deviceCode_(body.client_id),
+        user: { client_id: body.client_id, name: body.name || 'ผู้ใช้งาน', permission: 'Staff', avatar_url: avatarUrl || '', status: DEVICE_PENDING } };
     }
 
     const ids = sh.getRange(2, headers.indexOf('client_id') + 1, sh.getLastRow() - 1, 1).getValues();
@@ -1698,7 +1798,7 @@ function registerUser_(ss, body) {
       if (avatarCol > 0) sh.getRange(rowIdx, avatarCol).setValue(avatarUrl);
       user.avatar_url = avatarUrl;
     }
-    return { ok: true, user: user };
+    return { ok: true, user: user, device_state: deviceState_(user), device_code: deviceCode_(body.client_id) };
   });
 }
 
@@ -1723,8 +1823,18 @@ function buildBootstrap_(ss, clientId) {
   hours.holidays = hours.holidays.filter(h => h.date >= ymdOffset_(-1));
 
   const user = clientId ? findUser_(ss, clientId) : null;
+  const state = deviceState_(user);
+  if (state !== DEVICE_APPROVED) {
+    // registered-but-not-approved (or unknown) device: who it is, nothing else
+    return {
+      user: user, device_state: state, device_code: deviceCode_(clientId),
+      my_courier: '', store_device: false, courier_choices: [], stores: [], couriers: [],
+      inventory: {}, customers: [], hours: { hours: [], holidays: [] }, line_pending: {},
+    };
+  }
   return {
     user: user,
+    device_state: state,
     my_courier: user && !isStoreDevice_(user) ? courierNameOf_(user) : '',
     store_device: isStoreDevice_(user),
     // Owner/Admin may record an order for another courier, a Store device must
@@ -1855,13 +1965,14 @@ function getDashboard_(ss, fresh) {
     core.from_cache = false;
   }
   core.linejs = readLineJsStatus_();
+  core.devices = listDevices_(ss); // never cached: an approval must show at once
   core.server_now = nowIso_();
   return core;
 }
 
 function requireOwner_(ss, clientId, pinToken) {
   const user = findUser_(ss, clientId);
-  if (!hasOwnerRights_(user, pinToken)) {
+  if (!isMember_(user) || !hasOwnerRights_(user, pinToken)) {
     const err = new Error(isStoreDevice_(user) ? 'ต้องใส่ PIN เจ้าของร้านก่อน' : 'หน้านี้สำหรับเจ้าของร้าน (Owner / Admin) เท่านั้น');
     err.notOwner = true;
     err.needPin = isStoreDevice_(user);
@@ -2842,6 +2953,7 @@ function doGet(e) {
     const ss = getSS_();
 
     if (action === 'ping') return jsonOut_({ ok: true, version: 'v2', env: envName_(), server_now: nowIso_() });
+    if (MEMBER_GET.indexOf(action) > -1) requireMember_(ss, p.client_id);
 
     if (action === 'getBootstrap') {
       const boot = buildBootstrap_(ss, p.client_id);
@@ -2885,6 +2997,7 @@ function doGet(e) {
 
     return jsonOut_({ ok: false, error: 'unknown action' });
   } catch (err) {
+    if (err && err.notMember) return notMemberOut_(err);
     if (err && err.notOwner) return jsonOut_({ ok: false, not_owner: true, need_pin: !!err.needPin, error: err.message });
     logError_('doGet/' + action, err);
     return jsonOut_({ ok: false, error: String((err && err.message) || err) });
@@ -2904,7 +3017,22 @@ const OWNER_ACTIONS = {
   addHoliday: (ss, body) => saveHoliday_(ss, body, false),
   removeHoliday: (ss, body) => saveHoliday_(ss, body, true),
   lineJsCommand: lineJsCommand_,
+  setDeviceStatus: setDeviceStatus_,
 };
+
+/** Shop-side actions: the device must be registered AND approved.
+ *  Not listed (open on purpose): ping, getBootstrap (answers "pending" itself),
+ *  registerUser, lineJsSync (own secret), the LINE customer actions (LINE ID
+ *  token) and lineMenu (the public menu, no costs). */
+const MEMBER_GET = ['getStores', 'getInventory', 'getCouriers', 'getUser', 'getCourierEarnings',
+  'getCourierEarningDetail', 'getCustomers', 'getOrders', 'getDamageReports', 'getDamagePhoto',
+  'getLineOrders', 'getLineSlip', 'getDashboard'];
+const MEMBER_POST = ['submitOrder', 'voidOrder', 'resetCourierEarnings', 'reportDamage',
+  'verifyOwnerPin', 'confirmLineOrder', 'cancelLineOrder'];
+
+function notMemberOut_(err) {
+  return jsonOut_({ ok: false, not_approved: true, device_state: err.deviceState, error: err.message });
+}
 
 function doPost(e) {
   let action = '';
@@ -2912,6 +3040,7 @@ function doPost(e) {
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     action = body.action;
     const ss = getSS_();
+    if (MEMBER_POST.indexOf(action) > -1 || OWNER_ACTIONS[action]) requireMember_(ss, body.client_id);
 
     if (action === 'submitOrder') return jsonOut_(submitOrderV2_(ss, body));
     if (action === 'voidOrder') return jsonOut_(voidOrderV2_(ss, body));
@@ -2943,6 +3072,7 @@ function doPost(e) {
 
     return jsonOut_({ ok: false, error: 'unknown action' });
   } catch (err) {
+    if (err && err.notMember) return notMemberOut_(err);
     if (err && err.notOwner) return jsonOut_({ ok: false, not_owner: true, need_pin: !!err.needPin, error: err.message });
     logError_('doPost/' + action, err);
     return jsonOut_({ ok: false, error: String((err && err.message) || err) });

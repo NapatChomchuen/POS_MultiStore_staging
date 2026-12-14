@@ -1110,3 +1110,21 @@ body.net-busy .net-bar { opacity: 1; animation: net-move 1.1s ease-in-out infini
 @keyframes line-done-pop { 0% { transform: scale(.94); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }
 @keyframes line-check-in { from { transform: scale(0) rotate(-45deg); } to { transform: scale(1) rotate(0); } }
 @keyframes line-flash { 0%, 30% { background: #DFF5E3; border-color: var(--green); } 100% { background: #fff; } }
+
+/* Device approval: covers the whole app until the owner approves this phone */
+.device-gate { position: fixed; inset: 0; z-index: 2000; background: var(--bg, #F7F8FA);
+  display: flex; align-items: center; justify-content: center; padding: 24px; }
+.device-gate-box { width: min(100%, 380px); background: #fff; border-radius: 20px; padding: 28px 22px 20px;
+  box-shadow: 0 10px 40px rgba(0,0,0,.08); display: flex; flex-direction: column; gap: 10px; }
+.device-gate-icon { width: 64px; height: 64px; margin: 0 auto 4px; border-radius: 50%; display: grid; place-items: center;
+  background: #FFF2E8; color: #FC8019; }
+.device-gate-icon .ic { width: 30px; height: 30px; }
+.device-gate-icon.revoked { background: #FDECEC; color: #C62828; }
+.device-gate-who { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px;
+  border-radius: 14px; background: #F5F5F5; margin-bottom: 6px; }
+.device-gate-who #device-gate-name { font-weight: 700; }
+.device-gate-code-label { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.device-gate-code { font-family: "Inter", monospace; font-size: 30px; letter-spacing: 6px; }
+.device-gate .btn-save { display: flex; align-items: center; justify-content: center; }
+.device-gate-note { min-height: 18px; text-align: center; font-size: 13px; color: var(--muted); }
+body.device-locked { overflow: hidden; }
