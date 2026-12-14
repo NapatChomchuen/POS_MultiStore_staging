@@ -242,7 +242,7 @@ function applyBootstrap(res) {
   } else {
     openNewUserModal();
   }
-  state.deviceCode = res.device_code || state.deviceCode || '';
+  state.deviceCode = res.device_code || deviceCodeOf(state.clientId);
   if (res.user && res.device_state && res.device_state !== 'approved') showDeviceGate(res.device_state);
   else hideDeviceGate();
 }
@@ -252,17 +252,22 @@ function applyBootstrap(res) {
  * it in the Dashboard (Devices). This screen covers the app until then. */
 let deviceGateTimer = null;
 
+/** Same rule as deviceCode_ in Code.gs: last 4 letters/digits of the client id. */
+function deviceCodeOf(clientId) {
+  return String(clientId || '').replace(/[^a-z0-9]/gi, '').slice(-4).toUpperCase();
+}
+
 function showDeviceGate(deviceState) {
   if (deviceState === 'unregistered') { openNewUserModal(); return; }
   const revoked = deviceState === 'revoked';
   const gate = document.getElementById('device-gate');
   document.getElementById('device-gate-title').textContent = revoked ? 'This phone has been removed' : 'Waiting for approval';
-  document.getElementById('device-gate-sub').textContent = revoked
-    ? 'The owner removed access for this phone. Ask the owner if this is a mistake.'
-    : 'Ask the owner to approve this phone in the Dashboard → Devices. รอเจ้าของร้านอนุมัติเครื่องนี้';
+  document.getElementById('device-gate-sub').innerHTML = revoked
+    ? 'The owner removed access for this phone.<br>เครื่องนี้ถูกถอนสิทธิ์ — ติดต่อเจ้าของร้าน'
+    : 'Ask the owner to approve this phone<br>(Dashboard › เครื่องที่ใช้งาน).<br>รอเจ้าของร้านอนุมัติเครื่องนี้';
   document.getElementById('device-gate-icon').classList.toggle('revoked', revoked);
   document.getElementById('device-gate-name').textContent = (state.user && state.user.name) || '';
-  document.getElementById('device-gate-code').textContent = state.deviceCode || '----';
+  document.getElementById('device-gate-code').textContent = state.deviceCode || deviceCodeOf(state.clientId) || '----';
   gate.hidden = false;
   document.body.classList.add('device-locked');
   clearInterval(deviceGateTimer);
@@ -425,7 +430,7 @@ async function confirmNewUser() {
   }
   const res = await apiPost('registerUser', payload);
   state.user = res.user;
-  state.deviceCode = res.device_code || '';
+  state.deviceCode = res.device_code || deviceCodeOf(state.clientId);
   renderProfile();
   document.getElementById('modal-newuser').classList.remove('active');
   if (res.device_state && res.device_state !== 'approved') showDeviceGate(res.device_state);
