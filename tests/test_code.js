@@ -383,6 +383,10 @@ ok(post({ action: 'lineMe', store_id: 'shop_a', id_token: 'DEV:u2:คนอื�
 ok(!post({ action: 'lineAttachSlip', store_id: 'shop_a', id_token: 'DEV:u2:คนอื่น', line_order_id: lo1.order.line_order_id, slip_base64: 'QUJD', slip_mime: 'image/jpeg' }).ok, 'cannot attach a slip to someone else\'s order');
 ok(post({ action: 'lineAttachSlip', store_id: 'shop_a', id_token: DEV, line_order_id: lo1.order.line_order_id, slip_base64: 'QUJD', slip_mime: 'image/jpeg' }).order.has_slip, 'slip attached afterwards');
 ok(!post({ action: 'lineAttachSlip', store_id: 'shop_a', id_token: DEV, line_order_id: lo1.order.line_order_id, slip_base64: 'A'.repeat(60000) }).ok, 'oversized slip refused');
+ok(/QUJD$/.test(post({ action: 'lineGetSlip', store_id: 'shop_a', id_token: DEV, line_order_id: lo1.order.line_order_id }).slip), 'customer sees own slip');
+ok(!post({ action: 'lineGetSlip', store_id: 'shop_a', id_token: 'DEV:u2:คนอื่น', line_order_id: lo1.order.line_order_id }).ok, 'another LINE user cannot see the slip');
+post({ action: 'lineAttachSlip', store_id: 'shop_a', id_token: DEV, line_order_id: lo1.order.line_order_id, slip_base64: 'WFla', slip_mime: 'image/jpeg' });
+ok(/WFla$/.test(post({ action: 'lineGetSlip', store_id: 'shop_a', id_token: DEV, line_order_id: lo1.order.line_order_id }).slip), 're-attached slip: the newest one is shown');
 ok(!sheetObjs('LineOrders')[0].hasOwnProperty('slip'), 'slip image not stored in LineOrders (own tab)');
 const lo2 = post({ action: 'linePlaceOrder', store_id: 'shop_a', id_token: DEV, items: [{ item_id: 'a6', qty: 1 }], customer: CUST, payment_method: 'cash', client_uid: 'L-2' });
 const boot19 = get({ action: 'getBootstrap', client_id: 'CID-tab' });
@@ -391,7 +395,7 @@ ok(!get({ action: 'getBootstrap', client_id: 'CID-nobody' }).line_pending.shop_a
 ok(!get({ action: 'getLineOrders', client_id: 'CID-nobody', store_id: 'shop_a' }).ok, 'unregistered phone cannot list LINE orders');
 const posList = get({ action: 'getLineOrders', client_id: 'CID-tab', store_id: 'shop_a' });
 ok(posList.ok && posList.pending.length === 2 && posList.pending.some(o => o.has_slip && o.customer_phone === '0812345678'), 'POS list: both waiting, slip flag, contact');
-ok(/^data:image\/jpeg;base64,QUJD/.test(get({ action: 'getLineSlip', client_id: 'CID-tab', line_order_id: lo1.order.line_order_id }).slip), 'POS opens the slip');
+ok(/^data:image\/jpeg;base64,WFla/.test(get({ action: 'getLineSlip', client_id: 'CID-tab', line_order_id: lo1.order.line_order_id }).slip), 'POS opens the slip');
 ok(!post({ action: 'confirmLineOrder', client_id: 'CID-tab', line_order_id: lo1.order.line_order_id }).ok, 'tablet must pick the courier');
 const c1 = post({ action: 'confirmLineOrder', client_id: 'CID-tab', line_order_id: lo1.order.line_order_id, courier_client_id: 'CID-f1' });
 ok(c1.ok && c1.courier === 'เอฟ' && c1.total === 220, 'confirm: saved as a normal order for the picked courier');

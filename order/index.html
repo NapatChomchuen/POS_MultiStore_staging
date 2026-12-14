@@ -109,6 +109,16 @@
 
 <input type="file" id="input-slip" accept="image/*" hidden>
 
+<!-- the customer's own slip, from the history tab -->
+<div class="overlay" id="slip-viewer" hidden>
+  <div class="slip-sheet">
+    <div class="card-title" id="slip-viewer-title">สลิปที่แนบไว้</div>
+    <div class="slip-view-wrap" id="slip-view-wrap"><span class="spinner"></span></div>
+    <button class="btn-outline" id="btn-slip-replace"><svg class="ic"><use href="#i-image"/></svg>แนบสลิปใหม่</button>
+    <button class="btn-plain" id="btn-slip-viewer-close">ปิด</button>
+  </div>
+</div>
+
 <div class="overlay" id="busy" hidden><div class="busy-box"><span class="spinner"></span><span id="busy-text">กำลังส่ง...</span></div></div>
 <div class="toast" id="toast"></div>
 

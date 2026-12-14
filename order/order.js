@@ -26,6 +26,8 @@ const S = {
   token: '', lineName: '', profile: null, orders: null,
   slipFor: '',                               // line_order_id when attaching from history
   lastOrder: null,
+  slipCache: {},                             // line_order_id -> data URI (own slips)
+  viewing: '',                               // line_order_id open in the slip viewer
 };
 
 /* ---------------- helpers ---------------- */
@@ -372,9 +374,10 @@ function renderHistory() {
     const waiting = o.status === 'รอส่ง';
     const slip = o.payment_method === 'โอน'
       ? (o.has_slip ? '<span class="slip-flag ok">แนบสลิปแล้ว</span>' : '<span class="slip-flag no">ยังไม่แนบสลิป</span>') : '<span class="slip-flag">เงินสด</span>';
-    const actions = waiting ? `<div class="hcard-actions">
-        ${o.payment_method === 'โอน' ? `<button class="link" data-slip-for="${esc(o.line_order_id)}">${ic('image')}${o.has_slip ? 'แนบสลิปใหม่' : 'แนบสลิป'}</button>` : ''}
-        <button class="link danger" data-cancel="${esc(o.line_order_id)}">ยกเลิก</button></div>` : '';
+    const view = o.has_slip ? `<button class="link" data-view-slip="${esc(o.line_order_id)}">${ic('image')}ดูสลิป</button>` : '';
+    const actions = `<div class="hcard-actions">${view}
+        ${waiting && o.payment_method === 'โอน' ? `<button class="link" data-slip-for="${esc(o.line_order_id)}">${o.has_slip ? 'แนบสลิปใหม่' : ic('image') + 'แนบสลิป'}</button>` : ''}
+        ${waiting ? `<button class="link danger" data-cancel="${esc(o.line_order_id)}">ยกเลิก</button>` : ''}</div>`;
     return `<div class="hcard">
       <div class="hcard-top"><span class="hcard-when">#${esc(shortId(o.line_order_id))} · ${esc(o.created_at.slice(0, 16))}</span><span class="badge ${cls}">${esc(label)}</span></div>
       <div class="hcard-items">${o.items.map(i => `${esc(i.item_name)} × ${i.qty}`).join('<br>')}</div>
@@ -398,6 +401,8 @@ async function attachSlip(file) {
     const res = await api('POST', 'lineAttachSlip', withToken({ line_order_id: S.slipFor, slip_base64: slip.base64, slip_mime: slip.mime }));
     if (!res.ok) throw new Error(res.error || 'แนบสลิปไม่สำเร็จ');
     S.orders = (S.orders || []).map(o => (o.line_order_id === res.order.line_order_id ? res.order : o));
+    S.slipCache[res.order.line_order_id] = slip.dataUrl;
+    if (S.viewing === res.order.line_order_id) showSlip(S.viewing);
     if (S.lastOrder && S.lastOrder.line_order_id === res.order.line_order_id) { S.lastOrder = res.order; renderDone(); }
     renderHistory();
     toast('แนบสลิปแล้ว ร้านจะตรวจสอบให้');
@@ -408,6 +413,27 @@ async function attachSlip(file) {
     S.slipFor = '';
   }
 }
+
+/** The customer's own slip, so they can check what they sent. */
+async function showSlip(id) {
+  const o = (S.orders || []).find(x => x.line_order_id === id);
+  S.viewing = id;
+  $('slip-viewer').hidden = false;
+  $('slip-viewer-title').textContent = `สลิปที่แนบไว้ · #${shortId(id)}`;
+  $('btn-slip-replace').hidden = !(o && o.status === 'รอส่ง');
+  const wrap = $('slip-view-wrap');
+  if (S.slipCache[id]) { wrap.innerHTML = `<img alt="สลิป" src="${S.slipCache[id]}">`; return; }
+  wrap.innerHTML = '<span class="spinner"></span>';
+  try {
+    const res = await api('POST', 'lineGetSlip', withToken({ line_order_id: id }));
+    if (!res.ok) throw new Error(res.error || 'โหลดสลิปไม่สำเร็จ');
+    S.slipCache[id] = res.slip;
+    if (S.viewing === id) wrap.innerHTML = `<img alt="สลิป" src="${res.slip}">`;
+  } catch (err) {
+    if (S.viewing === id) wrap.innerHTML = `<div class="muted small">${esc(err.message)}</div>`;
+  }
+}
+function closeSlip() { S.viewing = ''; $('slip-viewer').hidden = true; }
 
 async function cancelOrder(id) {
   if (!confirm('ยกเลิกออเดอร์นี้ใช่ไหม?')) return;
@@ -445,6 +471,8 @@ function bind() {
     if (go) { show(go.dataset.go); if (go.dataset.go === 'history' && S.token) loadMe(); }
     const sf = e.target.closest('[data-slip-for]');
     if (sf) { S.slipFor = sf.dataset.slipFor; $('input-slip').value = ''; $('input-slip').click(); }
+    const vs = e.target.closest('[data-view-slip]');
+    if (vs) showSlip(vs.dataset.viewSlip);
     const cn = e.target.closest('[data-cancel]');
     if (cn) cancelOrder(cn.dataset.cancel);
   });
@@ -452,6 +480,9 @@ function bind() {
     const b = e.target.closest('.pay-btn');
     if (b) { S.pay = b.dataset.pay; renderPay(); }
   });
+  $('btn-slip-replace').addEventListener('click', () => { S.slipFor = S.viewing; $('input-slip').value = ''; $('input-slip').click(); });
+  $('btn-slip-viewer-close').addEventListener('click', closeSlip);
+  $('slip-viewer').addEventListener('click', e => { if (e.target.id === 'slip-viewer') closeSlip(); });
   $('btn-slip').addEventListener('click', () => { S.slipFor = ''; $('input-slip').value = ''; $('input-slip').click(); });
   $('input-slip').addEventListener('change', e => attachSlip(e.target.files[0]));
   $('btn-slip-remove').addEventListener('click', () => { S.slip = null; renderPay(); });

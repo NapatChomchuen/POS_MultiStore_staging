@@ -2743,6 +2743,21 @@ function getLineOrders_(ss, p) {
  *  the matching row, so the other images are never loaded. */
 function getLineSlip_(ss, p) {
   if (!findUser_(ss, p.client_id)) return { ok: false, error: 'ไม่พบผู้ใช้' };
+  return readLineSlip_(ss, p.line_order_id);
+}
+
+/** Customer: the slip of one of their own orders (newest one if re-attached). */
+function lineGetSlip_(ss, body) {
+  const store = lineStore_(ss, body.store_id);
+  const who = lineUserFromToken_(store, body.id_token);
+  const sh = ss.getSheetByName(SHEET_LINE_ORDERS);
+  const hit = sh && findLineOrder_(sh, body.line_order_id);
+  if (!hit || String(hit.obj.line_user_id) !== who.sub) return { ok: false, error: 'ไม่พบออเดอร์นี้' };
+  return readLineSlip_(ss, body.line_order_id);
+}
+
+function readLineSlip_(ss, lineOrderId) {
+  const p = { line_order_id: lineOrderId };
   const sh = ss.getSheetByName(SHEET_LINE_SLIPS);
   const last = sh ? sh.getLastRow() : 0;
   if (last >= 2) {
@@ -2910,6 +2925,7 @@ function doPost(e) {
     if (action === 'linePlaceOrder') return jsonOut_(linePlaceOrder_(ss, body));
     if (action === 'lineAttachSlip') return jsonOut_(lineAttachSlip_(ss, body));
     if (action === 'lineCancelOrder') return jsonOut_(lineCancelOrder_(ss, body));
+    if (action === 'lineGetSlip') return jsonOut_(lineGetSlip_(ss, body));
     // shop side (POS "LINE orders" page)
     if (action === 'confirmLineOrder') return jsonOut_(confirmLineOrder_(ss, body));
     if (action === 'cancelLineOrder') return jsonOut_(cancelLineOrder_(ss, body));
