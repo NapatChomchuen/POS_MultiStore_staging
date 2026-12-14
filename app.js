@@ -2262,7 +2262,7 @@ function lineCardHtml(o, waiting) {
                   : '<span class="damage-status pending">No slip yet</span>')
     : '<span class="damage-status void">Cash</span>';
   const st = o.status === 'ส่งแล้ว' ? '<span class="damage-status ok">Delivered</span>'
-    : o.status === 'ยกเลิก' ? '<span class="damage-status void">Cancelled</span>' : '';
+    : o.status === 'ยกเลิก' ? '<span class="damage-status cancel">Cancelled</span>' : '';
   return `
     <div class="history-card line-card">
       <div class="history-card-head">

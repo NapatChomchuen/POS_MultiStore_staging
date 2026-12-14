@@ -1091,4 +1091,5 @@ body.net-busy .net-bar { opacity: 1; animation: net-move 1.1s ease-in-out infini
 .line-phone .ic { width: 16px; height: 16px; }
 .line-deliver { margin: 4px 0 0; display: flex; align-items: center; justify-content: center; gap: 6px; }
 .btn-link-danger { color: #C62828; font-weight: 700; }
+.damage-status.cancel { background: #FDECEC; color: #C62828; }
 #page-line .history-date { margin: 16px 16px 8px; }
