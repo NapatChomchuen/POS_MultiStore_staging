@@ -2490,8 +2490,9 @@ function lineUserFromToken_(store, idToken) {
     if (!parts[1]) throw new Error('DEV token ไม่ถูกต้อง');
     return { sub: 'DEV-' + parts[1], name: parts.slice(2).join(':') || 'ทดสอบ' };
   }
-  const channel = String(store.line_channel_id || '').trim();
-  if (!channel) throw new Error('ร้านนี้ยังไม่ได้ตั้งค่า LINE (line_channel_id)');
+  // a LIFF ID is "<channel id>-<suffix>", so line_channel_id may be left blank
+  const channel = String(store.line_channel_id || '').trim() || String(store.liff_id || '').trim().split('-')[0];
+  if (!channel) throw new Error('ร้านนี้ยังไม่ได้ตั้งค่า LINE (liff_id)');
   const cache = CacheService.getScriptCache();
   const key = 'lt_' + token.slice(-80);
   const hit = cache.get(key);

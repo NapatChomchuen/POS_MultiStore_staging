@@ -415,8 +415,12 @@ ok(afterLine.pending.length === 0 && afterLine.recent.length === 4, 'nothing wai
 for (let i = 0; i < 5; i++) post({ action: 'linePlaceOrder', store_id: 'shop_a', id_token: 'DEV:spam', items: [{ item_id: 'a6', qty: 1 }], customer: CUST, payment_method: 'cash', client_uid: 'S-' + i });
 ok(!post({ action: 'linePlaceOrder', store_id: 'shop_a', id_token: 'DEV:spam', items: [{ item_id: 'a6', qty: 1 }], customer: CUST, payment_method: 'cash', client_uid: 'S-9' }).ok, 'at most 5 waiting orders per LINE user');
 // real LINE tokens: verified with LINE against Stores.line_channel_id
-ok(/line_channel_id/.test(post({ action: 'lineMe', store_id: 'shop_a', id_token: 'good:Uabc:Real:123' }).error), 'no channel id set: clear message');
+ok(/liff_id/.test(post({ action: 'lineMe', store_id: 'shop_a', id_token: 'good:Uabc:Real:123' }).error), 'no LIFF set: clear message');
+setCell('Stores', 'store_id', 'shop_a', 'liff_id', '123-AbCd');
+ok(post({ action: 'lineMe', store_id: 'shop_a', id_token: 'good:Uabc:Real:123' }).ok, 'channel id taken from the LIFF ID when line_channel_id is blank');
+env.fetches.length = 0;
 setCell('Stores', 'store_id', 'shop_a', 'line_channel_id', '123');
+CacheService_clear: for (const k of Object.keys(env.cache)) delete env.cache[k];
 const real = post({ action: 'lineMe', store_id: 'shop_a', id_token: 'good:Uabc:Real:123' });
 ok(real.ok && real.line_name === 'Real' && env.fetches.length === 1, 'valid token verified with LINE');
 post({ action: 'lineMe', store_id: 'shop_a', id_token: 'good:Uabc:Real:123' });
