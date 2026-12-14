@@ -2264,7 +2264,7 @@ function lineCardHtml(o, waiting) {
   const st = o.status === 'ส่งแล้ว' ? '<span class="damage-status ok">Delivered</span>'
     : o.status === 'ยกเลิก' ? '<span class="damage-status cancel">Cancelled</span>' : '';
   return `
-    <div class="history-card line-card">
+    <div class="history-card line-card${state.lineJustDone === o.line_order_id ? ' line-just-done' : ''}">
       <div class="history-card-head">
         <span class="history-time">${escapeHtml(o.created_at.slice(11, 16))}</span>
         <b class="line-cust">${escapeHtml(o.customer_name || o.line_name || '-')}</b>
@@ -2341,7 +2341,7 @@ function openLineConfirm(id) {
   document.getElementById('line-confirm-detail').innerHTML = lineItemsText(o)
     + (o.payment_method === 'โอน' && !o.has_slip ? '<div class="stock-warning">The customer has not attached a transfer slip — check the payment first.</div>' : '');
   renderLineCourier();
-  document.getElementById('btn-line-confirm').disabled = false;
+  setLineBusy(false);
   document.getElementById('modal-line').classList.add('active');
 }
 
@@ -2350,20 +2350,43 @@ function closeLineConfirm() {
   state.lineConfirm = null;
 }
 
+const LINE_CONFIRM_LABEL = '<svg class="ic" aria-hidden="true"><use href="#i-check"/></svg> Delivered — save order';
+const LINE_CANCEL_LABEL = 'Cancel this order';
+
+/** Locks the LINE modal while a save/cancel is running, so the button visibly
+ *  reacts and nothing in the modal can be tapped twice. which = 'confirm' | 'cancel' | false */
+function setLineBusy(which) {
+  const modal = document.getElementById('modal-line');
+  const ok = document.getElementById('btn-line-confirm');
+  const cancel = document.getElementById('btn-line-cancel-order');
+  modal.classList.toggle('line-busy', !!which);
+  ok.classList.remove('btn-done');
+  ok.disabled = cancel.disabled = document.getElementById('btn-line-close').disabled = !!which;
+  ok.innerHTML = which === 'confirm' ? '<span class="spinner spinner-btn"></span>Saving...' : LINE_CONFIRM_LABEL;
+  cancel.innerHTML = which === 'cancel' ? '<span class="spinner spinner-btn spinner-red"></span>Cancelling...' : LINE_CANCEL_LABEL;
+}
+
 async function confirmLineDelivered() {
   const o = state.lineConfirm;
-  if (!o) return;
+  if (!o || document.getElementById('modal-line').classList.contains('line-busy')) return;
   if (state.storeDevice && !state.lineCourierId) { showToast('Pick who delivered it first'); return; }
   const btn = document.getElementById('btn-line-confirm');
-  btn.disabled = true;
+  setLineBusy('confirm');
   try {
+    // same order id on retry (client_uid LINE-<id> server-side), so retrying is safe
     const res = await apiPost('confirmLineOrder', {
       client_id: state.clientId, line_order_id: o.line_order_id, courier_client_id: state.lineCourierId || '',
-    });
+    }, { timeoutMs: 30000, retries: 2 });
     if (!res.ok) throw new Error(res.error || 'Save failed');
     if (res.stock_after) applyStockAfter(res.stock_after);
+    btn.innerHTML = '<span class="done-check"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></span>Saved';
+    btn.classList.add('btn-done');
+    await new Promise(r => setTimeout(r, 900));
     closeLineConfirm();
+    setLineBusy(false);
     showToast(`Saved ${res.order_id} · ${res.courier || ''}`);
+    state.lineJustDone = o.line_order_id;
+    setTimeout(() => { if (state.lineJustDone === o.line_order_id) state.lineJustDone = null; }, 2500);
     // move it to "finished" at once; the reload below brings the server's view
     const sid = state.currentStore.store_id;
     state.lineOrders.pending = state.lineOrders.pending.filter(x => x.line_order_id !== o.line_order_id);
@@ -2373,23 +2396,26 @@ async function confirmLineDelivered() {
     renderLineOrders();
     loadLineOrders({ quiet: true });
   } catch (err) {
-    btn.disabled = false;
+    setLineBusy(false);
     showToast('Could not save: ' + (err.message || err));
   }
 }
 
 async function cancelLineOrder() {
   const o = state.lineConfirm;
-  if (!o) return;
+  if (!o || document.getElementById('modal-line').classList.contains('line-busy')) return;
   const reason = prompt('Cancel this LINE order? Reason (the customer sees it):', 'ร้านยกเลิก');
   if (reason === null) return;
+  setLineBusy('cancel');
   try {
     const res = await apiPost('cancelLineOrder', { client_id: state.clientId, line_order_id: o.line_order_id, reason });
     if (!res.ok) throw new Error(res.error || 'Cancel failed');
+    setLineBusy(false);
     closeLineConfirm();
     showToast('LINE order cancelled');
     loadLineOrders();
   } catch (err) {
+    setLineBusy(false);
     showToast('Could not cancel: ' + (err.message || err));
   }
 }

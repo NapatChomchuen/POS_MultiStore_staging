@@ -1093,3 +1093,20 @@ body.net-busy .net-bar { opacity: 1; animation: net-move 1.1s ease-in-out infini
 .btn-link-danger { color: #C62828; font-weight: 700; }
 .damage-status.cancel { background: #FDECEC; color: #C62828; }
 #page-line .history-date { margin: 16px 16px 8px; }
+
+/* LINE confirm modal: visible feedback while saving and when saved */
+#modal-line .btn-save { display: flex; align-items: center; justify-content: center; gap: 8px; transition: transform .12s, background .2s; }
+#modal-line .btn-save:active:not(:disabled) { transform: scale(.97); }
+#modal-line .btn-save:disabled { opacity: 1; cursor: default; }
+#modal-line.line-busy .courier-choices,
+#modal-line.line-busy #line-courier-chips,
+#modal-line.line-busy #line-courier-self { pointer-events: none; opacity: .6; }
+#modal-line .btn-save.btn-done { background: var(--green-dark); animation: line-done-pop .45s cubic-bezier(.3,1.6,.5,1); }
+.done-check { width: 26px; height: 26px; border-radius: 50%; background: #fff; color: var(--green-dark);
+  display: grid; place-items: center; animation: line-check-in .35s .05s both cubic-bezier(.3,1.6,.5,1); }
+.done-check .ic { width: 16px; height: 16px; stroke-width: 3.5; }
+.spinner-red { border-color: rgba(198,40,40,.25); border-top-color: #C62828; }
+.line-just-done { animation: line-flash 1.6s ease-out; }
+@keyframes line-done-pop { 0% { transform: scale(.94); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }
+@keyframes line-check-in { from { transform: scale(0) rotate(-45deg); } to { transform: scale(1) rotate(0); } }
+@keyframes line-flash { 0%, 30% { background: #DFF5E3; border-color: var(--green); } 100% { background: #fff; } }
