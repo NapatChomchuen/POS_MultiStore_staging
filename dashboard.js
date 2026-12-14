@@ -40,6 +40,8 @@ const state = {
   store: 'all',
   period: 'today',
   stockStore: null,
+  donut: 'pay',      // overview donut: 'pay' | 'courier'
+  itemQuery: '',     // overview top-items search
   modalSubmit: null,
 };
 
@@ -263,7 +265,7 @@ function dailyRows() {
 function aggregate(rows, [from, to], store) {
   const inRange = rows.filter(r => r.date >= from && r.date <= to && (store === 'all' || r.store_id === store));
   const total = { orders: 0, qty: 0, revenue: 0, cost: 0, revenue_costed: 0, after_hours: 0, outsourced: 0, voided: 0 };
-  const byDim = { item: {}, courier: {}, hour: {}, day: {} };
+  const byDim = { item: {}, courier: {}, hour: {}, day: {}, pay: {} };
   inRange.forEach(r => {
     if (r.dim === 'total') {
       Object.keys(total).forEach(k => (total[k] += Number(r[k] || 0)));
@@ -339,33 +341,6 @@ function todayHoursText(storeId) {
   return `วันนี้ ${row.open_time}–${row.close_time} น.`;
 }
 
-function deltaText(cur, prev) {
-  if (!prev) return cur ? '<span class="muted">ไม่มีข้อมูลช่วงก่อนหน้า</span>' : '';
-  const pct = ((cur - prev) / Math.abs(prev)) * 100;
-  const cls = pct >= 0 ? 'delta-up' : 'delta-down';
-  return `<span class="${cls}">${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct).toFixed(0)}%</span> <span class="muted">เทียบช่วงก่อนหน้า</span>`;
-}
-
-/** Column chart in plain HTML: thin bars, 4px rounded tops anchored to the
- *  baseline, 2px gaps, a recessive grid, and a hover/tap tooltip per column. */
-function columnChart(points, { valueFmt, labelEvery = 1 }) {
-  const max = Math.max(1, ...points.map(p => p.value));
-  const nice = niceMax(max);
-  const grid = [0.5, 1].map(f => `
-    <div class="chart-grid" style="bottom:${f * 100}%"></div>
-    <div class="chart-ylabel num" style="bottom:${f * 100}%;transform:translateY(50%)">${esc(valueFmt(nice * f, true))}</div>`).join('');
-  const bars = points.map((p, i) => `
-    <div class="chart-col" data-tip="${esc(p.tip)}" data-i="${i}">
-      <div class="chart-bar" style="height:${(p.value / nice) * 100}%"></div>
-    </div>`).join('');
-  const labels = points.map((p, i) => `<span>${i % labelEvery === 0 ? esc(p.label) : ''}</span>`).join('');
-  return `
-    <div class="chart">
-      <div class="chart-plot">${grid}<div class="chart-ylabel num" style="bottom:0;transform:translateY(50%)">0</div><div class="chart-bars">${bars}</div></div>
-      <div class="chart-xlabels">${labels}</div>
-    </div>`;
-}
-
 function niceMax(v) {
   const p = Math.pow(10, Math.floor(Math.log10(v)));
   const n = v / p;
@@ -436,12 +411,153 @@ function render() {
   setUpdated();
   updateDrawer();
   if (!state.data) return;
+  updateBell();
   const main = document.getElementById('main');
   const views = { overview: renderOverview, stock: renderStock, damage: renderDamage, devices: renderDevices, hours: renderHours, linejs: renderLineJs, system: renderSystem };
   main.innerHTML = (views[state.tab] || renderOverview)();
+  const search = document.getElementById('item-search');
+  if (search && state.itemQuery) search.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /* ---------------- tab: overview ---------------- */
+
+// categorical slots (validated light + dark in dashboard.css as --c1..--c7);
+// colour follows the entity: couriers are coloured by their place in a stable
+// name order, never by this period's rank, so a filter never repaints them
+const PAY_SLOT = { 'เงินสด': 'var(--c2)', 'โอน': 'var(--c3)' };
+const COURIER_SLOTS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)', 'var(--c7)'];
+
+function optimizedImageUrl(url) { // same rule as app.js
+  const src = String(url || '');
+  const m = src.match(/^images\/(.+)\.(png|jpe?g)$/i);
+  return m ? `images/opt/${m[1]}.jpg` : src;
+}
+
+function icon(id, cls = 'ic') {
+  return `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
+}
+
+/** ▲ 12% pill against the previous period of the same length. */
+function deltaPill(cur, prev) {
+  if (!prev) return cur ? '<span class="delta-note">ไม่มีข้อมูลช่วงก่อนหน้า</span>' : '<span class="delta-note">&nbsp;</span>';
+  const pct = ((cur - prev) / Math.abs(prev)) * 100;
+  const up = pct >= 0;
+  return `<span class="delta ${up ? 'up' : 'down'}">${icon(up ? 'd-up' : 'd-down')}${up ? '+' : '−'}${Math.abs(pct).toFixed(0)}%</span><span class="delta-note">เทียบช่วงก่อนหน้า</span>`;
+}
+
+function kpiCard(iconId, label, value, delta, extra) {
+  return `
+    <div class="card kpi">
+      <div class="kpi-top"><span class="kpi-icon">${icon(iconId)}</span><span class="label">${label}</span></div>
+      <div class="value num">${value}</div>
+      <div class="kpi-delta">${delta}</div>
+      ${extra ? `<div class="sub">${extra}</div>` : ''}
+    </div>`;
+}
+
+/** Line + area chart. The SVG draws the shape; an HTML layer of columns on top
+ *  carries the tooltip, crosshair and dot (so hit targets are the full column). */
+function lineChart(points, { valueFmt, labelEvery = 1 }) {
+  const n = points.length;
+  const nice = niceMax(Math.max(1, ...points.map(p => p.value)));
+  const xy = points.map((p, i) => [i + 0.5, 100 - (p.value / nice) * 100]);
+  const line = xy.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(2) + ' ' + q[1].toFixed(2)).join(' ');
+  const area = `${line} L${(n - 0.5).toFixed(2)} 100 L0.5 100 Z`;
+  const grid = [0.25, 0.5, 0.75, 1].map(f => `
+    <div class="chart-grid" style="bottom:${f * 100}%"></div>
+    <div class="chart-ylabel num" style="bottom:${f * 100}%">${esc(valueFmt(nice * f, true))}</div>`).join('');
+  const cols = points.map((p, i) => `
+    <div class="chart-col" data-tip="${esc(p.tip)}" data-i="${i}">
+      <i class="lc-dot" style="bottom:${(p.value / nice) * 100}%"></i>
+    </div>`).join('');
+  const labels = points.map((p, i) => `<span>${i % labelEvery === 0 ? esc(p.label) : ''}</span>`).join('');
+  return `
+    <div class="chart line-chart">
+      <div class="chart-plot">${grid}<div class="chart-ylabel num" style="bottom:0">0</div>
+        <svg class="lc-svg" viewBox="0 0 ${n} 100" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id="lc-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="var(--brand)" stop-opacity=".28"/><stop offset="1" stop-color="var(--brand)" stop-opacity="0"/>
+          </linearGradient></defs>
+          <path d="${area}" fill="url(#lc-fill)"/>
+          <path d="${line}" class="lc-line"/>
+        </svg>
+        <div class="chart-bars">${cols}</div>
+      </div>
+      <div class="chart-xlabels">${labels}</div>
+    </div>`;
+}
+
+/** Donut + legend list (the legend doubles as the table view). */
+function donutChart(segs, { centerLabel, valueText }) {
+  const total = segs.reduce((s, x) => s + Math.max(0, x.value), 0);
+  if (!total) return '<div class="muted small donut-empty">ยังไม่มีข้อมูลในช่วงนี้</div>';
+  const gap = segs.filter(s => s.value > 0).length > 1 ? 0.8 : 0; // surface gap between slices
+  let at = 0;
+  const arcs = segs.filter(s => s.value > 0).map(s => {
+    const len = (s.value / total) * 100;
+    const pct = Math.round(len);
+    const out = `<circle class="donut-seg" cx="21" cy="21" r="15.915" style="stroke:${s.color}"
+      stroke-dasharray="${Math.max(0.01, len - gap).toFixed(3)} ${(100 - len + gap).toFixed(3)}" stroke-dashoffset="${(25 - at).toFixed(3)}"
+      data-tip="${esc(`${s.name} · ${valueText(s.value)} · ${pct}%`)}"></circle>`;
+    at += len;
+    return out;
+  }).join('');
+  const legend = segs.map(s => `
+    <li><i class="sw" style="background:${s.color}"></i><span class="lg-name">${esc(s.name)}</span>
+      <b class="num">${valueText(s.value)}</b><span class="lg-pct num">${total ? Math.round((s.value / total) * 100) : 0}%</span></li>`).join('');
+  return `
+    <div class="donut-wrap">
+      <div class="donut">
+        <svg viewBox="0 0 42 42" role="img" aria-label="${esc(centerLabel)}">
+          <circle cx="21" cy="21" r="15.915" class="donut-track"></circle>${arcs}
+        </svg>
+        <div class="donut-center"><b class="num">${valueText(total)}</b><span>${esc(centerLabel)}</span></div>
+      </div>
+      <ul class="donut-legend">${legend}</ul>
+    </div>`;
+}
+
+/** Everything that needs the owner's attention — shown under the 🔔. */
+function collectAlerts() {
+  const d = state.data;
+  if (!d) return [];
+  const today = bangkokNow().ymd;
+  const out = [];
+  const row = (cls, text, tab, btn) => `<div class="alert ${cls}"><span>${text}</span><button class="btn small" data-act="goto" data-id="${tab}">${btn}</button></div>`;
+  d.stores.forEach(s => stockItems(s.store_id).forEach(i => {
+    if (!i.active) return;
+    const lv = stockLevel(i);
+    if (lv === 'out') out.push(row('critical', `⛔ <b>${esc(i.item_name)}</b> หมดสต็อก · ${esc(s.name)}`, 'stock', 'ดู'));
+    else if (lv === 'low') out.push(row('warning', `⚠️ <b>${esc(i.item_name)}</b> เหลือ ${fmtQty(i.stock_qty)} แพ็ค · ${esc(s.name)}`, 'stock', 'ดู'));
+  }));
+  const lj = d.linejs || {};
+  const ljEnabled = lj.status && lj.status.config && lj.status.config.enabled;
+  if (ljEnabled && (lj.age_sec === null || lj.age_sec > 600)) {
+    out.push(row('warning', `📣 LineJs ไม่ได้ติดต่อมา ${lj.age_sec ? Math.round(lj.age_sec / 60) + ' นาที' : ''} — คอมที่ร้านอาจปิดอยู่`, 'linejs', 'ดู'));
+  }
+  const pendingDamage = (d.damaged || []).filter(x => x.status === 'รอตรวจ');
+  if (pendingDamage.length) out.push(row('warning', `⏳ คนส่งแจ้งสินค้าเสียหาย รอคุณตรวจ ${pendingDamage.length} รายการ`, 'damage', 'ตรวจ'));
+  const waitingDevices = pendingDevices();
+  if (waitingDevices.length) out.push(row('warning', `📱 มีเครื่องใหม่รออนุมัติ ${waitingDevices.length} เครื่อง`, 'devices', 'ดู'));
+  const recentErr = (d.errors || []).filter(e => e.timestamp.slice(0, 10) === today);
+  if (recentErr.length) out.push(row('info', `🛠 วันนี้ระบบบันทึกข้อผิดพลาด ${recentErr.length} รายการ`, 'system', 'ดู'));
+  return out;
+}
+
+function updateBell() {
+  const alerts = collectAlerts();
+  const count = document.getElementById('bell-count');
+  count.hidden = !alerts.length;
+  count.textContent = alerts.length;
+  document.getElementById('bell-list').innerHTML = alerts.length
+    ? `<div class="alert-list">${alerts.join('')}</div>`
+    : '<div class="bell-empty">✓ ไม่มีเรื่องต้องดูแล</div>';
+}
+
+function rangeText(range) {
+  return range[0] === range[1] ? shortDate(range[0]) : `${shortDate(range[0])} – ${shortDate(range[1])}`;
+}
+
 function renderOverview() {
   const d = state.data;
   const today = bangkokNow().ymd;
@@ -453,6 +569,7 @@ function renderOverview() {
   const profit = t.revenue_costed - t.cost;
   const prevProfit = p.revenue_costed - p.cost;
   const avg = t.orders ? t.revenue / t.orders : 0;
+  const prevAvg = p.orders ? p.revenue / p.orders : 0;
   const costedShare = t.revenue ? Math.round((t.revenue_costed / t.revenue) * 100) : 0;
 
   const damage = (d.damaged || []).filter(x => x.status === 'บันทึกแล้ว' && x.timestamp.slice(0, 10) >= range[0] && x.timestamp.slice(0, 10) <= range[1] && (state.store === 'all' || x.store_id === state.store));
@@ -461,7 +578,7 @@ function renderOverview() {
 
   const storeChips = [{ id: 'all', name: 'ทุกร้าน' }].concat(d.stores.map(s => ({ id: s.store_id, name: s.name })))
     .map(s => `<button class="chip${state.store === s.id ? ' active' : ''}" data-act="store" data-id="${esc(s.id)}">${esc(s.name)}</button>`).join('');
-  const periodChips = PERIODS.map(pd => `<button class="chip${state.period === pd.id ? ' active' : ''}" data-act="period" data-id="${pd.id}">${pd.label}</button>`).join('');
+  const periodChips = PERIODS.map(pd => `<button class="seg-btn${state.period === pd.id ? ' active' : ''}" data-act="period" data-id="${pd.id}">${pd.label}</button>`).join('');
 
   // ---- store status cards
   const storeCards = d.stores.map(s => `
@@ -473,28 +590,6 @@ function renderOverview() {
       </div>
       ${openStateLabel(s.store_id)}
     </div>`).join('');
-
-  // ---- alerts (low stock, LineJs offline, recent errors)
-  const alerts = [];
-  d.stores.forEach(s => stockItems(s.store_id).forEach(i => {
-    if (!i.active) return;
-    const lv = stockLevel(i);
-    if (lv === 'out') alerts.push(`<div class="alert critical"><span>⛔ <b>${esc(i.item_name)}</b> หมดสต็อก · ${esc(s.name)}</span><button class="btn small" data-act="goto" data-id="stock">ดู</button></div>`);
-    else if (lv === 'low') alerts.push(`<div class="alert warning"><span>⚠️ <b>${esc(i.item_name)}</b> เหลือ ${fmtQty(i.stock_qty)} แพ็ค · ${esc(s.name)}</span><button class="btn small" data-act="goto" data-id="stock">ดู</button></div>`);
-  }));
-  const lj = d.linejs || {};
-  const ljEnabled = lj.status && lj.status.config && lj.status.config.enabled;
-  if (ljEnabled && (lj.age_sec === null || lj.age_sec > 600)) {
-    alerts.push(`<div class="alert warning"><span>📣 LineJs ไม่ได้ติดต่อมา ${lj.age_sec ? Math.round(lj.age_sec / 60) + ' นาที' : ''} — คอมที่ร้านอาจปิดอยู่</span><button class="btn small" data-act="goto" data-id="linejs">ดู</button></div>`);
-  }
-  const pendingDamage = (d.damaged || []).filter(x => x.status === 'รอตรวจ');
-  if (pendingDamage.length) {
-    alerts.push(`<div class="alert warning"><span>⏳ คนส่งแจ้งสินค้าเสียหาย รอคุณตรวจ ${pendingDamage.length} รายการ</span><button class="btn small" data-act="goto" data-id="damage">ตรวจ</button></div>`);
-  }
-  const recentErr = (d.errors || []).filter(e => e.timestamp.slice(0, 10) === today);
-  const waitingDevices = pendingDevices();
-  if (waitingDevices.length) alerts.push(`<div class="alert warning"><span>📱 มีเครื่องใหม่รออนุมัติ ${waitingDevices.length} เครื่อง</span><button class="btn small" data-act="goto" data-id="devices">ดู</button></div>`);
-  if (recentErr.length) alerts.push(`<div class="alert info"><span>🛠 วันนี้ระบบบันทึกข้อผิดพลาด ${recentErr.length} รายการ</span><button class="btn small" data-act="goto" data-id="system">ดู</button></div>`);
 
   // ---- trend chart
   let chartHtml, chartTitle;
@@ -509,7 +604,7 @@ function renderOverview() {
       const b = hours[k] || { revenue: 0, orders: 0 };
       pts.push({ label: k, value: b.revenue, tip: `${k}:00–${k}:59 · ${baht(b.revenue)} บาท · ${b.orders} ออเดอร์` });
     }
-    chartHtml = columnChart(pts, { valueFmt: shortBaht, labelEvery: pts.length > 14 ? 2 : 1 });
+    chartHtml = lineChart(pts, { valueFmt: shortBaht, labelEvery: pts.length > 14 ? 2 : 1 });
   } else {
     chartTitle = 'ยอดขายรายวัน';
     const pts = [];
@@ -518,14 +613,43 @@ function renderOverview() {
       const dow = new Date(day + 'T00:00:00Z').getUTCDay();
       pts.push({ label: shortDate(day), value: b.revenue, tip: `${DAY_NAMES[dow]} ${shortDate(day)} · ${baht(b.revenue)} บาท · ${b.orders} ออเดอร์` });
     }
-    chartHtml = columnChart(pts, { valueFmt: shortBaht, labelEvery: pts.length > 10 ? Math.ceil(pts.length / 7) : 1 });
+    chartHtml = lineChart(pts, { valueFmt: shortBaht, labelEvery: pts.length > 10 ? Math.ceil(pts.length / 7) : 1 });
   }
 
-  // ---- top products
-  const items = Object.keys(cur.byDim.item).map(k => cur.byDim.item[k]).sort((a, b) => b.revenue - a.revenue).slice(0, 8);
-  const itemsHtml = hbarList(items.map(i => ({ name: i.label, value: i.revenue, qty: i.qty, out: i.outsourced })), {
-    valueText: r => `${baht(r.value)} ฿ <span class="muted small">· ${fmtQty(r.qty)} ชิ้น${r.out ? ` · ซื้อร้านอื่น ${fmtQty(r.out)}` : ''}</span>`,
-  });
+  // ---- donut: payment method or courier
+  let segs;
+  if (state.donut === 'courier') {
+    const order = Array.from(new Set(rows.filter(r => r.dim === 'courier').map(r => r.label))).sort((a, b) => a.localeCompare(b, 'th'));
+    const slotOf = name => COURIER_SLOTS[order.indexOf(name) % COURIER_SLOTS.length];
+    const list = Object.keys(cur.byDim.courier).map(k => cur.byDim.courier[k]).filter(c => c.revenue > 0).sort((a, b) => b.revenue - a.revenue);
+    const named = order.length <= COURIER_SLOTS.length ? list : list.slice(0, COURIER_SLOTS.length - 1);
+    segs = named.map(c => ({ name: c.label === '-' ? 'ไม่ระบุคนส่ง' : c.label, value: c.revenue, color: slotOf(c.label) }));
+    const rest = list.slice(named.length).reduce((s, c) => s + c.revenue, 0);
+    if (rest) segs.push({ name: 'อื่นๆ', value: rest, color: 'var(--c-other)' });
+  } else {
+    const pay = cur.byDim.pay;
+    segs = ['เงินสด', 'โอน'].map(k => ({ name: k, value: pay[k] ? pay[k].revenue : 0, color: PAY_SLOT[k] }));
+    const unknown = Object.keys(pay).filter(k => !PAY_SLOT[k]).reduce((s, k) => s + pay[k].revenue, 0);
+    if (unknown) segs.push({ name: 'ไม่ระบุ (ออเดอร์เก่า)', value: unknown, color: 'var(--c-other)' });
+  }
+  const donutHtml = donutChart(segs, { centerLabel: 'ยอดขาย', valueText: v => baht(v) + ' ฿' });
+
+  // ---- top products table
+  const items = Object.keys(cur.byDim.item).map(k => Object.assign({ id: k }, cur.byDim.item[k])).filter(i => i.qty > 0 || i.revenue > 0).sort((a, b) => b.revenue - a.revenue);
+  const itemTotal = items.reduce((s, i) => s + i.revenue, 0);
+  const itemRows = items.map((i, n) => {
+    const inv = itemById(i.id);
+    const img = inv && inv.image_url ? `<img src="${esc(optimizedImageUrl(inv.image_url))}" alt="" loading="lazy">` : '<span class="ph">🥤</span>';
+    const share = itemTotal ? (i.revenue / itemTotal) * 100 : 0;
+    return `<tr data-name="${esc(String(i.label).toLowerCase())}">
+      <td class="rank num">${n + 1}</td>
+      <td><div class="item-cell"><span class="thumb">${img}</span><span class="item-name">${esc(i.label)}${i.outsourced ? `<small>ซื้อร้านอื่น ${fmtQty(i.outsourced)}</small>` : ''}</span></div></td>
+      <td class="r num hide-sm">${inv ? baht(inv.price) : '-'}</td>
+      <td class="r num">${fmtQty(i.qty)}</td>
+      <td class="r num"><b>${baht(i.revenue)}</b></td>
+      <td class="share-cell hide-sm"><div class="share"><div class="share-track"><div class="share-fill" style="width:${Math.max(2, share)}%"></div></div><span class="num">${share.toFixed(0)}%</span></div></td>
+    </tr>`;
+  }).join('');
 
   // ---- couriers
   const unpaid = {};
@@ -557,46 +681,51 @@ function renderOverview() {
     </div>`).join('') || '<div class="muted small">ยังไม่มีออเดอร์</div>';
 
   return `
-    <div class="filters">
+    <div class="toolbar">
       <div class="chip-row">${storeChips}</div>
-      <div class="chip-row">${periodChips}</div>
-    </div>
-
-    <div class="section"><div class="grid grid-auto">${storeCards}</div></div>
-
-    ${alerts.length ? `<div class="section"><div class="section-head"><h2>ต้องดูแล</h2></div><div class="alert-list">${alerts.join('')}</div></div>` : ''}
-
-    <div class="section">
-      <div class="grid grid-2 grid-kpi">
-        <div class="card kpi"><div class="label">ยอดขาย</div><div class="value num">${baht(t.revenue)} ฿</div><div class="sub">${deltaText(t.revenue, p.revenue)}</div></div>
-        <div class="card kpi"><div class="label">จำนวนออเดอร์</div><div class="value num">${fmtQty(t.orders)}</div><div class="sub">${deltaText(t.orders, p.orders)}</div></div>
-        <div class="card kpi"><div class="label">กำไรขั้นต้น (ประมาณ)</div><div class="value num">${baht(profit)} ฿</div><div class="sub">${deltaText(profit, prevProfit)}<br>คิดจากสินค้าที่มีต้นทุน ${costedShare}% ของยอดขาย</div></div>
-        <div class="card kpi"><div class="label">เฉลี่ยต่อออเดอร์</div><div class="value num">${baht(avg)} ฿</div><div class="sub">${fmtQty(t.qty)} ชิ้นทั้งหมด</div></div>
+      <div class="toolbar-right">
+        <span class="range-pill">${icon('d-calendar')}${esc(rangeText(range))}</span>
+        <div class="seg" role="group" aria-label="ช่วงเวลา">${periodChips}</div>
       </div>
     </div>
 
-    <div class="section">
-      <div class="grid grid-2 grid-flags">
-        <div class="card flag-tile"><span class="icon">🌙</span><div><div class="value num">${fmtQty(t.after_hours)}</div><div class="label">ออเดอร์ตอนร้านปิด</div></div></div>
-        <div class="card flag-tile"><span class="icon">🛒</span><div><div class="value num">${fmtQty(t.outsourced)}</div><div class="label">ออเดอร์ที่ซื้อจากร้านอื่น</div></div></div>
-        <div class="card flag-tile"><span class="icon">✕</span><div><div class="value num">${fmtQty(t.voided)}</div><div class="label">ออเดอร์ที่ยกเลิก</div></div></div>
-        <div class="card flag-tile" data-act="goto" data-id="damage" style="cursor:pointer"><span class="icon">💥</span><div><div class="value num">${baht(damageLoss)} ฿</div><div class="label">ของเสียหาย ${fmtQty(damageQty)} ชิ้น</div></div></div>
+    <div class="grid grid-kpi">
+      ${kpiCard('d-coin', 'ยอดขาย', `${baht(t.revenue)} ฿`, deltaPill(t.revenue, p.revenue))}
+      ${kpiCard('d-receipt', 'จำนวนออเดอร์', fmtQty(t.orders), deltaPill(t.orders, p.orders))}
+      ${kpiCard('d-trend', 'กำไรขั้นต้น (ประมาณ)', `${baht(profit)} ฿`, deltaPill(profit, prevProfit), `คิดจากสินค้าที่มีต้นทุน ${costedShare}% ของยอดขาย`)}
+      ${kpiCard('d-basket', 'เฉลี่ยต่อออเดอร์', `${baht(avg)} ฿`, deltaPill(avg, prevAvg), `${fmtQty(t.qty)} ชิ้นทั้งหมด`)}
+    </div>
+
+    <div class="grid grid-chart">
+      <div class="card">
+        <div class="card-head"><h2>${chartTitle}</h2><span class="small muted">แตะกราฟเพื่อดูตัวเลข</span></div>
+        ${chartHtml}
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>สัดส่วนยอดขาย</h2>
+          <div class="seg seg-sm" role="group" aria-label="แยกตาม">
+            <button class="seg-btn${state.donut !== 'courier' ? ' active' : ''}" data-act="donut" data-id="pay">ชำระเงิน</button>
+            <button class="seg-btn${state.donut === 'courier' ? ' active' : ''}" data-act="donut" data-id="courier">คนส่ง</button>
+          </div>
+        </div>
+        ${donutHtml}
       </div>
     </div>
 
-    <div class="section">
-      <div class="section-head"><h2>${chartTitle}</h2><span class="small muted">แตะแท่งเพื่อดูตัวเลข</span></div>
-      <div class="card">${chartHtml}</div>
+    <div class="card section-card">
+      <div class="card-head"><h2>สินค้าขายดี</h2>
+        <label class="search">${icon('d-search')}<input id="item-search" type="search" placeholder="ค้นหาสินค้า" value="${esc(state.itemQuery)}" aria-label="ค้นหาสินค้า"></label>
+      </div>
+      ${itemRows ? `<div class="table-wrap"><table class="items-table">
+        <thead><tr><th>#</th><th>สินค้า</th><th class="r hide-sm">ราคา</th><th class="r">ขายได้</th><th class="r">ยอดขาย (฿)</th><th class="hide-sm">สัดส่วน</th></tr></thead>
+        <tbody>${itemRows}</tbody>
+      </table><div class="muted small no-match" hidden>ไม่พบสินค้าที่ค้นหา</div></div>` : '<div class="muted small">ยังไม่มีข้อมูลในช่วงนี้</div>'}
     </div>
 
-    <div class="two-col">
-      <div class="section">
-        <div class="section-head"><h2>สินค้าขายดี</h2></div>
-        <div class="card">${itemsHtml}</div>
-      </div>
-      <div class="section">
-        <div class="section-head"><h2>คนส่ง</h2></div>
-        <div class="card table-wrap">${courierRows ? `
+    <div class="grid grid-2col">
+      <div class="card">
+        <div class="card-head"><h2>คนส่ง</h2></div>
+        <div class="table-wrap">${courierRows ? `
           <table>
             <thead><tr><th>ชื่อ</th><th class="r">ออเดอร์</th><th class="r">ยอดขาย</th><th class="r">ค่าส่งค้างจ่าย*</th><th></th></tr></thead>
             <tbody>${courierRows}</tbody>
@@ -604,11 +733,19 @@ function renderOverview() {
           <div class="small muted" style="margin-top:6px">* ค่าส่งค้างจ่าย = ยอดสะสมทั้งหมดของร้านผู้ชายขายน้ำ ไม่ขึ้นกับช่วงเวลาที่เลือก</div>` : '<div class="muted small">ยังไม่มีข้อมูล</div>'}
         </div>
       </div>
+      <div class="card">
+        <div class="card-head"><h2>ออเดอร์ล่าสุด</h2></div>
+        <div class="list recent-list">${recentHtml}</div>
+      </div>
     </div>
 
-    <div class="section">
-      <div class="section-head"><h2>ออเดอร์ล่าสุด</h2></div>
-      <div class="card list">${recentHtml}</div>
+    <div class="card-head outside"><h2>สถานะร้าน</h2></div>
+    <div class="grid grid-status">
+      ${storeCards}
+      <div class="card flag-tile"><span class="icon">🌙</span><div><div class="value num">${fmtQty(t.after_hours)}</div><div class="label">ออเดอร์ตอนร้านปิด</div></div></div>
+      <div class="card flag-tile"><span class="icon">🛒</span><div><div class="value num">${fmtQty(t.outsourced)}</div><div class="label">ออเดอร์ที่ซื้อจากร้านอื่น</div></div></div>
+      <div class="card flag-tile"><span class="icon">✕</span><div><div class="value num">${fmtQty(t.voided)}</div><div class="label">ออเดอร์ที่ยกเลิก</div></div></div>
+      <div class="card flag-tile" data-act="goto" data-id="damage" style="cursor:pointer"><span class="icon">💥</span><div><div class="value num">${baht(damageLoss)} ฿</div><div class="label">ของเสียหาย ${fmtQty(damageQty)} ชิ้น</div></div></div>
     </div>`;
 }
 
@@ -1215,12 +1352,40 @@ function bindEvents() {
 
   document.getElementById('btn-refresh').addEventListener('click', () => load({ fresh: true }));
 
+  // 🔔 everything that needs attention
+  const bellBtn = document.getElementById('btn-bell'), bellPanel = document.getElementById('bell-panel');
+  const setBell = open => { bellPanel.hidden = !open; bellBtn.setAttribute('aria-expanded', String(open)); };
+  bellBtn.addEventListener('click', e => { e.stopPropagation(); setBell(bellPanel.hidden); });
+  bellPanel.addEventListener('click', e => {
+    const go = e.target.closest('[data-act="goto"]');
+    if (!go) return;
+    setBell(false);
+    state.tab = go.dataset.id; window.scrollTo(0, 0); render();
+  });
+  document.addEventListener('click', e => { if (!bellPanel.hidden && !e.target.closest('.bell-wrap')) setBell(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') setBell(false); });
+
+  // top-items search: filters rows in place so the box keeps focus
+  document.getElementById('main').addEventListener('input', e => {
+    if (e.target.id !== 'item-search') return;
+    state.itemQuery = e.target.value;
+    const q = state.itemQuery.trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll('.items-table tbody tr').forEach(tr => {
+      const hit = !q || tr.dataset.name.includes(q);
+      tr.hidden = !hit; if (hit) shown++;
+    });
+    const none = document.querySelector('.no-match');
+    if (none) none.hidden = shown > 0;
+  });
+
   document.getElementById('main').addEventListener('click', async e => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const act = el.dataset.act, id = el.dataset.id;
     if (act === 'store') { state.store = id; render(); }
     else if (act === 'period') { state.period = id; render(); }
+    else if (act === 'donut') { state.donut = id; render(); }
     else if (act === 'goto') { state.tab = id; window.scrollTo(0, 0); render(); }
     else if (act === 'stock-store') { state.stockStore = id; render(); }
     else if (act === 'receive') formReceive(id);
@@ -1330,7 +1495,7 @@ function bindEvents() {
   // chart tooltip: hover on desktop, tap on phones
   const tip = document.getElementById('chart-tip');
   const showTip = (col, x, y) => {
-    document.querySelectorAll('.chart-col.hot').forEach(c => c.classList.remove('hot'));
+    document.querySelectorAll('.hot').forEach(c => c.classList.remove('hot'));
     col.classList.add('hot');
     tip.textContent = col.dataset.tip;
     tip.hidden = false;
@@ -1340,15 +1505,15 @@ function bindEvents() {
   };
   const hideTip = () => {
     tip.hidden = true;
-    document.querySelectorAll('.chart-col.hot').forEach(c => c.classList.remove('hot'));
+    document.querySelectorAll('.hot').forEach(c => c.classList.remove('hot'));
   };
   document.getElementById('main').addEventListener('pointermove', e => {
-    const col = e.target.closest('.chart-col');
+    const col = e.target.closest('.chart-col, .donut-seg');
     if (col && e.pointerType === 'mouse') showTip(col, e.clientX, e.clientY);
     else if (!col && e.pointerType === 'mouse') hideTip();
   });
   document.getElementById('main').addEventListener('pointerdown', e => {
-    const col = e.target.closest('.chart-col');
+    const col = e.target.closest('.chart-col, .donut-seg');
     if (col) showTip(col, e.clientX, e.clientY); else hideTip();
   });
   document.getElementById('main').addEventListener('pointerleave', hideTip);

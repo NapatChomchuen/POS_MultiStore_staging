@@ -174,6 +174,9 @@ const snap = JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === today
 api.nightlyMaintenance();
 const rebuilt = JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === today && nonZero(x)).map(key).sort());
 ok(rebuilt === snap, 'nightly rebuild from orders reproduces the incremental stats exactly');
+const dsToday = sheetObjs('DailyStats').filter(x => x.date === today && x.store_id === 'shop_a');
+const payRev = round2(dsToday.filter(x => x.dim === 'pay').reduce((t, x) => t + x.revenue, 0));
+ok(dsToday.some(x => x.dim === 'pay') && payRev === round2(dsToday.find(x => x.dim === 'total').revenue), 'payment-method stats add up to the day total');
 ok(env.copies.length === 0, 'staging nightly makes NO Drive backup');
 const outRow = sheetObjs('DailyStats').find(x => x.date === today && x.dim === 'item' && x.key === 'a1');
 ok(outRow.cost === outRow.revenue_costed, 'outsourced line counts as zero profit (cost = revenue)');
@@ -400,6 +403,10 @@ ok(main.getSheetByName('Orders_shop_a').data[0].includes('payment_method'), 'Ord
 const rowOf = uid => sheetObjs('Orders_shop_a').find(r => r.client_uid === uid);
 ok(rowOf('P-1').payment_method === 'โอน' && rowOf('P-2').payment_method === 'เงินสด', 'transfer / cash stored as โอน / เงินสด');
 ok(rowOf('P-3').payment_method === '', 'unknown payment method stored blank');
+const payDs = k => sheetObjs('DailyStats').find(x => x.date === today && x.store_id === 'shop_a' && x.dim === 'pay' && x.key === k);
+ok(payDs('โอน') && payDs('เงินสด') && payDs('ไม่ระบุ'), 'stats keep โอน / เงินสด / ไม่ระบุ apart');
+const dashInv = get({ action: 'getDashboard', client_id: 'CID-owner', fresh: '1' }).dashboard.inventory;
+ok(dashInv.some(i => 'image_url' in i), 'dashboard inventory carries image_url (top-items table)');
 const histP = get({ action: 'getOrders', store_id: 'shop_a', limit: 10, client_id: 'CID-rider' }).orders;
 ok(histP.some(o => o.payment_method === 'โอน') && histP.some(o => o.payment_method === 'เงินสด'), 'history shows the payment method');
 

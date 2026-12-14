@@ -1098,6 +1098,9 @@ function statDeltasForOrder_(o, costById, sign, voided) {
   });
   add('courier', o.courier || '-', o.courier || '-', { orders: sign, revenue: sign * rev });
   add('hour', 'h' + o.hour, o.hour, { orders: sign, revenue: sign * rev });
+  // payment method (dashboard donut); orders saved before 2026-12 have none
+  const pay = String(o.payment_method || '').trim() || 'ไม่ระบุ';
+  add('pay', pay, pay, { orders: sign, revenue: sign * rev });
   return out;
 }
 
@@ -1121,6 +1124,7 @@ function orderForStats_(r, storeId) {
     items: items,
     after_hours: isTrue_(r.after_hours),
     outsourced: !!String(r.outsourced || '').trim(),
+    payment_method: String(r.payment_method || '').trim(),
   };
 }
 
@@ -1349,7 +1353,7 @@ function submitOrderV2_(ss, body) {
     }
 
     try {
-      const o = orderForStats_({ timestamp: timestamp, store_id: body.store_id, courier: courierName, items_json: JSON.stringify(itemsWithTotals), after_hours: afterHours, outsourced: outsourcedText }, body.store_id);
+      const o = orderForStats_({ timestamp: timestamp, store_id: body.store_id, courier: courierName, items_json: JSON.stringify(itemsWithTotals), after_hours: afterHours, outsourced: outsourcedText, payment_method: paymentLabel_(body.payment_method) }, body.store_id);
       o.date = t.ymd;
       o.hour = t.hour;
       upsertDaily_(ss, statDeltasForOrder_(o, costMap_(inv.rows), 1, false));
@@ -1868,7 +1872,7 @@ function buildDashboard_(ss) {
   const inventory = inv.rows.map(r => ({
     store_id: String(r.store_id), item_id: String(r.item_id), item_name: r.item_name,
     price: Number(r.price || 0), cost_price: r.cost_price === '' ? null : Number(r.cost_price),
-    active: isTrue_(r.active), sort_order: Number(r.sort_order || 0),
+    active: isTrue_(r.active), sort_order: Number(r.sort_order || 0), image_url: String(r.image_url || ''),
     stock_item_id: String(r.stock_item_id || ''), stock_per_unit: perUnit_(r),
     stock_qty: isTracked_(r) ? Number(r.stock_qty) : null,
     low_stock_alert: r.low_stock_alert === '' || r.low_stock_alert === undefined ? null : Number(r.low_stock_alert),
