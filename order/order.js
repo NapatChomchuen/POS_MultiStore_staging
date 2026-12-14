@@ -378,11 +378,11 @@ function renderHistory() {
     const actions = `<div class="hcard-actions">${view}
         ${waiting && o.payment_method === 'โอน' ? `<button class="link" data-slip-for="${esc(o.line_order_id)}">${o.has_slip ? 'แนบสลิปใหม่' : ic('image') + 'แนบสลิป'}</button>` : ''}
         ${waiting ? `<button class="link danger" data-cancel="${esc(o.line_order_id)}">ยกเลิก</button>` : ''}</div>`;
-    return `<div class="hcard">
+    return `<div class="hcard${o.status === 'ยกเลิก' ? ' cancelled' : ''}">
       <div class="hcard-top"><span class="hcard-when">#${esc(shortId(o.line_order_id))} · ${esc(o.created_at.slice(0, 16))}</span><span class="badge ${cls}">${esc(label)}</span></div>
+      ${o.status === 'ยกเลิก' && o.cancel_reason ? `<div class="cancel-reason"><span>เหตุผลที่ยกเลิก</span>${esc(o.cancel_reason)}</div>` : ''}
       <div class="hcard-items">${o.items.map(i => `${esc(i.item_name)} × ${i.qty}`).join('<br>')}</div>
       <div class="hcard-foot"><span><b>฿${baht(o.total)}</b> · ${slip}</span>${actions}</div>
-      ${o.status === 'ยกเลิก' && o.cancel_reason ? `<div class="muted small">${esc(o.cancel_reason)}</div>` : ''}
     </div>`;
   }).join('');
 }

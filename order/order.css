@@ -116,7 +116,11 @@ main { padding: 12px 12px 120px; max-width: 640px; margin: 0 auto; }
 .badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
 .badge.wait { background: var(--linen); color: var(--accent); }
 .badge.done { background: var(--green-soft); color: var(--green-dark); }
-.badge.cancel { background: var(--sep); color: var(--muted); }
+.badge.cancel { background: var(--accent); color: #fff; }
+.hcard.cancelled { border-color: #FDD9BC; }
+.cancel-reason { margin: 2px 0 10px; padding: 10px 12px; border-radius: 12px; background: var(--linen);
+  border-left: 4px solid var(--accent); color: #9A4A0A; font-size: 15px; font-weight: 600; line-height: 1.45; }
+.cancel-reason span { display: block; font-size: 12px; font-weight: 700; color: var(--accent); margin-bottom: 2px; }
 .hcard-items { font-size: 14px; line-height: 1.5; }
 .hcard-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .hcard-foot b { font-family: "Inter", sans-serif; font-size: 17px; }
