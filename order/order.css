@@ -85,7 +85,7 @@ main { padding: 12px 12px 120px; max-width: 640px; margin: 0 auto; }
 .pay-btn small { font-weight: 400; color: var(--muted); font-size: 12px; }
 .pay-btn.active { border-color: var(--green); background: var(--green-soft); color: var(--green-dark); }
 .qr-box { text-align: center; padding: 8px 0 12px; }
-.qr-box svg { width: 220px; height: 220px; }
+.qr-img { width: 220px; height: 220px; image-rendering: pixelated; }
 .qr-head { display: inline-block; background: #0E3E6B; color: #fff; font-weight: 700; padding: 6px 18px; border-radius: 8px; font-family: "Inter", sans-serif; letter-spacing: .02em; }
 .qr-amount { font-size: 22px; font-weight: 800; color: var(--green-dark); font-family: "Inter", sans-serif; }
 .qr-note { font-size: 13px; color: var(--muted); }

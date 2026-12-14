@@ -2364,7 +2364,14 @@ async function confirmLineDelivered() {
     if (res.stock_after) applyStockAfter(res.stock_after);
     closeLineConfirm();
     showToast(`Saved ${res.order_id} · ${res.courier || ''}`);
-    loadLineOrders();
+    // move it to "finished" at once; the reload below brings the server's view
+    const sid = state.currentStore.store_id;
+    state.lineOrders.pending = state.lineOrders.pending.filter(x => x.line_order_id !== o.line_order_id);
+    state.lineOrders.recent.unshift(Object.assign({}, o, { status: 'ส่งแล้ว', courier: res.courier || '' }));
+    state.linePending[sid] = state.lineOrders.pending.length;
+    updateLineBadges();
+    renderLineOrders();
+    loadLineOrders({ quiet: true });
   } catch (err) {
     btn.disabled = false;
     showToast('Could not save: ' + (err.message || err));

@@ -132,7 +132,7 @@ function qrHtml(amount) {
   qr.addData(promptPayPayload(id, amount));
   qr.make();
   return `<div class="qr-head">PromptPay</div>
-    <div>${qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div>
+    <div><img class="qr-img" alt="QR พร้อมเพย์ ฿${baht(amount)}" src="${qr.createDataURL(8, 4)}"></div>
     <div class="qr-amount">฿${baht(amount)}</div>
     <div class="qr-note">สแกนด้วยแอปธนาคาร หรือกดค้างที่รูปเพื่อบันทึก</div>`;
 }
