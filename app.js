@@ -222,6 +222,8 @@ function applyBootstrap(res) {
   state.myCourier = res.my_courier || '';
   state.courierChoices = res.courier_choices || [];
   state.storeDevice = !!res.store_device; // the shared shop tablet (permission "Store")
+  state.linePending = res.line_pending || {}; // waiting LINE orders per store
+  updateLineBadges();
   if (state.storeDevice && !pinToken()) renderEarningsLocked();
 
   renderStoreGrid();
@@ -1465,6 +1467,7 @@ function bindEvents() {
   });
 
   bindDrawerAndDamage();
+  bindLineOrders();
 }
 
 
@@ -1572,8 +1575,9 @@ function updateDrawer() {
     el.classList.toggle('locked', !!state.storeDevice && !pinToken());
   });
   const current = (document.querySelector('.page.active') || {}).id;
-  const pageOf = { stores: 'page-login', order: 'page-order', history: 'page-history', damage: 'page-damage', 'damage-report': 'page-damage-report' };
+  const pageOf = { line: 'page-line', stores: 'page-login', order: 'page-order', history: 'page-history', damage: 'page-damage', 'damage-report': 'page-damage-report' };
   document.querySelectorAll('.drawer-nav [data-nav]').forEach(b => b.classList.toggle('current', pageOf[b.dataset.nav] === current));
+  updateLineBadges();
 }
 
 function openDrawer() {
@@ -1598,7 +1602,7 @@ function requireStore() {
   return false;
 }
 
-const NAV_LABEL = { order: 'take an order', history: 'see the order history', damage: 'report damage', 'damage-report': 'see damage reports' };
+const NAV_LABEL = { line: 'see the LINE orders', order: 'take an order', history: 'see the order history', damage: 'report damage', 'damage-report': 'see damage reports' };
 
 /** No store chosen yet: ask which one in a popup, then carry on to `target`. */
 function askStoreThen(target) {
@@ -1643,6 +1647,7 @@ function navTo(target) {
   else if (target === 'history') openHistory();
   else if (target === 'damage') openDamage();
   else if (target === 'damage-report') openDamageReport();
+  else if (target === 'line') openLineOrders();
   window.scrollTo(0, 0);
 }
 
@@ -2194,6 +2199,217 @@ async function showEarningDetail(courier) {
   } catch (err) {
     document.getElementById('earning-sub').textContent = 'Could not load: ' + (err.message || err);
   }
+}
+
+/* ================================================================
+ *  LINE ORDERS — customers order in the shop's LINE OA (order/ page).
+ *  They wait here until delivered; "Delivered" saves them as a normal
+ *  order (Code.gs confirmLineOrder_ -> submitOrderV2_), so stock, the
+ *  dashboard and courier earnings work exactly as for a POS order.
+ *  Load: the bootstrap carries the waiting count; the list is fetched
+ *  only on this page, and only the shop tablet re-checks in the
+ *  background (every 2 min while visible) — every phone shares one
+ *  Apps Script queue.
+ * ================================================================ */
+const LINE_POLL_MS = 120000;
+state.linePending = {};
+state.lineOrders = { pending: [], recent: [] };
+state.lineSlipCache = {};
+state.lineConfirm = null; // the order in the confirm popup
+
+function updateLineBadges() {
+  const sid = state.currentStore ? state.currentStore.store_id : '';
+  const n = sid ? (state.linePending[sid] || 0)
+    : Object.values(state.linePending || {}).reduce((a, b) => a + b, 0);
+  document.querySelectorAll('[data-line-badge]').forEach(el => { el.textContent = n ? String(n) : ''; el.hidden = !n; });
+  document.querySelectorAll('.btn-line-orders').forEach(el => { el.hidden = !n; });
+}
+
+function openLineOrders() {
+  rememberBack();
+  document.getElementById('line-store-name').textContent = 'LINE orders · ' + state.currentStore.name;
+  showPage('page-line');
+  renderLineOrders();
+  loadLineOrders();
+}
+
+async function loadLineOrders({ quiet = false } = {}) {
+  if (!state.currentStore || !state.user) return;
+  const sid = state.currentStore.store_id;
+  const list = document.getElementById('line-list');
+  if (!quiet && !state.lineOrders.pending.length) list.innerHTML = loadingHtml('Loading LINE orders...');
+  try {
+    const res = await apiGet('getLineOrders', { client_id: state.clientId, store_id: sid }, { retries: quiet ? 0 : 1 });
+    if (!res.ok) throw new Error(res.error || 'load failed');
+    const before = state.linePending[sid] || 0;
+    state.lineOrders = { pending: res.pending || [], recent: res.recent || [] };
+    state.linePending[sid] = state.lineOrders.pending.length;
+    if (quiet && state.linePending[sid] > before) showToast(`New LINE order (${state.linePending[sid]} waiting)`);
+    updateLineBadges();
+    renderLineOrders();
+  } catch (err) {
+    if (!quiet) list.innerHTML = '<div class="history-empty">Could not load LINE orders — tap reload</div>';
+  }
+}
+
+function lineItemsText(o) {
+  return (o.items || []).map(i => `${escapeHtml(i.item_name)} × ${escapeHtml(String(i.qty))}`).join(', ');
+}
+
+function lineCardHtml(o, waiting) {
+  const pay = o.payment_method === 'โอน'
+    ? (o.has_slip ? `<button class="damage-photo-btn" data-line-slip="${escapeHtml(o.line_order_id)}">${ic('image')} Slip</button>`
+                  : '<span class="damage-status pending">No slip yet</span>')
+    : '<span class="damage-status void">Cash</span>';
+  const st = o.status === 'ส่งแล้ว' ? '<span class="damage-status ok">Delivered</span>'
+    : o.status === 'ยกเลิก' ? '<span class="damage-status void">Cancelled</span>' : '';
+  return `
+    <div class="history-card line-card">
+      <div class="history-card-head">
+        <span class="history-time">${escapeHtml(o.created_at.slice(11, 16))}</span>
+        <b class="line-cust">${escapeHtml(o.customer_name || o.line_name || '-')}</b>
+        <span class="line-total">฿${escapeHtml(fmtBaht(o.total))}</span>
+      </div>
+      <div class="line-items">${lineItemsText(o)}</div>
+      <div class="history-meta">${escapeHtml(o.customer_address || '')}${o.customer_note ? ' · ' + escapeHtml(o.customer_note) : ''}</div>
+      <div class="line-foot">
+        ${o.customer_phone ? `<a class="line-phone" href="tel:${escapeHtml(o.customer_phone)}">${ic('phone')} ${escapeHtml(o.customer_phone)}</a>` : ''}
+        ${pay} ${st}
+        ${o.status === 'ส่งแล้ว' ? `<span class="history-meta">by ${escapeHtml(o.courier || '-')}</span>` : ''}
+        ${o.status === 'ยกเลิก' && o.cancel_reason ? `<span class="history-meta">${escapeHtml(o.cancel_reason)}</span>` : ''}
+      </div>
+      ${waiting ? `<button class="btn-save line-deliver" data-line-confirm="${escapeHtml(o.line_order_id)}">${ic('check')} Delivered</button>` : ''}
+    </div>`;
+}
+
+function renderLineOrders() {
+  const { pending, recent } = state.lineOrders;
+  document.getElementById('line-list').innerHTML = pending.length
+    ? pending.map(o => lineCardHtml(o, true)).join('')
+    : '<div class="history-empty">No LINE orders waiting</div>';
+  document.getElementById('line-done-head').hidden = !recent.length;
+  document.getElementById('line-done').innerHTML = recent.map(o => lineCardHtml(o, false)).join('');
+}
+
+async function showLineSlip(id) {
+  const modal = document.getElementById('modal-photo');
+  const img = document.getElementById('photo-view');
+  const status = document.getElementById('photo-view-status');
+  img.removeAttribute('src');
+  img.alt = 'Transfer slip';
+  status.innerHTML = '<span class="loading-row"><span class="spinner"></span>Loading slip...</span>';
+  modal.classList.add('active');
+  try {
+    let uri = state.lineSlipCache[id];
+    if (!uri) {
+      const res = await apiGet('getLineSlip', { client_id: state.clientId, line_order_id: id });
+      if (!res.ok) throw new Error(res.error);
+      uri = state.lineSlipCache[id] = res.slip;
+    }
+    img.src = uri;
+    status.textContent = '';
+  } catch (err) {
+    status.textContent = 'Could not load the slip';
+  }
+}
+
+/** Same courier rule as a POS order: the tablet must pick, the owner may pick
+ *  (starts on "me"), a rider is the courier. */
+function renderLineCourier() {
+  const self = document.getElementById('line-courier-self');
+  const chips = document.getElementById('line-courier-chips');
+  state.lineCourierId = '';
+  const choices = state.storeDevice || isOwnerUser() ? (state.courierChoices || []) : [];
+  if (!choices.length) {
+    chips.hidden = true;
+    self.innerHTML = `${ic('bike')} <b>${escapeHtml(myCourierName() || '-')}</b> <span class="muted">(you)</span>`;
+    return;
+  }
+  const opts = state.storeDevice ? choices
+    : [{ client_id: '', courier: myCourierName() + ' (me)' }].concat(choices.filter(c => c.courier !== myCourierName()));
+  self.innerHTML = state.storeDevice ? '<span class="muted">Who delivered it? <span class="required-star">*</span></span>' : '<span class="muted">Delivered by:</span>';
+  chips.hidden = false;
+  chips.innerHTML = opts.map(c =>
+    `<button type="button" class="courier-chip${!state.storeDevice && c.client_id === '' ? ' active' : ''}" data-courier-id="${escapeHtml(c.client_id)}">${ic('bike')} ${escapeHtml(c.courier)}</button>`).join('');
+}
+
+function openLineConfirm(id) {
+  const o = state.lineOrders.pending.find(x => x.line_order_id === id);
+  if (!o) return;
+  state.lineConfirm = o;
+  document.getElementById('line-confirm-sub').textContent = `${o.customer_name || o.line_name} · ฿${fmtBaht(o.total)} · ${PAY_LABEL_EN[o.payment_method] || o.payment_method}`;
+  document.getElementById('line-confirm-detail').innerHTML = lineItemsText(o)
+    + (o.payment_method === 'โอน' && !o.has_slip ? '<div class="stock-warning">The customer has not attached a transfer slip — check the payment first.</div>' : '');
+  renderLineCourier();
+  document.getElementById('btn-line-confirm').disabled = false;
+  document.getElementById('modal-line').classList.add('active');
+}
+
+function closeLineConfirm() {
+  document.getElementById('modal-line').classList.remove('active');
+  state.lineConfirm = null;
+}
+
+async function confirmLineDelivered() {
+  const o = state.lineConfirm;
+  if (!o) return;
+  if (state.storeDevice && !state.lineCourierId) { showToast('Pick who delivered it first'); return; }
+  const btn = document.getElementById('btn-line-confirm');
+  btn.disabled = true;
+  try {
+    const res = await apiPost('confirmLineOrder', {
+      client_id: state.clientId, line_order_id: o.line_order_id, courier_client_id: state.lineCourierId || '',
+    });
+    if (!res.ok) throw new Error(res.error || 'Save failed');
+    if (res.stock_after) applyStockAfter(res.stock_after);
+    closeLineConfirm();
+    showToast(`Saved ${res.order_id} · ${res.courier || ''}`);
+    loadLineOrders();
+  } catch (err) {
+    btn.disabled = false;
+    showToast('Could not save: ' + (err.message || err));
+  }
+}
+
+async function cancelLineOrder() {
+  const o = state.lineConfirm;
+  if (!o) return;
+  const reason = prompt('Cancel this LINE order? Reason (the customer sees it):', 'ร้านยกเลิก');
+  if (reason === null) return;
+  try {
+    const res = await apiPost('cancelLineOrder', { client_id: state.clientId, line_order_id: o.line_order_id, reason });
+    if (!res.ok) throw new Error(res.error || 'Cancel failed');
+    closeLineConfirm();
+    showToast('LINE order cancelled');
+    loadLineOrders();
+  } catch (err) {
+    showToast('Could not cancel: ' + (err.message || err));
+  }
+}
+
+function bindLineOrders() {
+  document.getElementById('btn-line-refresh').addEventListener('click', () => loadLineOrders());
+  document.getElementById('page-line').addEventListener('click', e => {
+    const c = e.target.closest('[data-line-confirm]');
+    if (c) { openLineConfirm(c.dataset.lineConfirm); return; }
+    const s = e.target.closest('[data-line-slip]');
+    if (s) showLineSlip(s.dataset.lineSlip);
+  });
+  document.getElementById('line-courier-chips').addEventListener('click', e => {
+    const b = e.target.closest('.courier-chip');
+    if (!b) return;
+    state.lineCourierId = b.dataset.courierId;
+    document.querySelectorAll('#line-courier-chips .courier-chip').forEach(c => c.classList.toggle('active', c === b));
+  });
+  document.getElementById('btn-line-confirm').addEventListener('click', confirmLineDelivered);
+  document.getElementById('btn-line-cancel-order').addEventListener('click', cancelLineOrder);
+  document.getElementById('btn-line-close').addEventListener('click', closeLineConfirm);
+  // background check: the shop tablet always, any phone while it has this page open
+  setInterval(() => {
+    if (document.visibilityState !== 'visible' || !state.user || !state.currentStore) return;
+    const onPage = document.getElementById('page-line').classList.contains('active');
+    if (state.storeDevice || onPage) loadLineOrders({ quiet: true });
+  }, LINE_POLL_MS);
 }
 
 document.addEventListener('DOMContentLoaded', init);

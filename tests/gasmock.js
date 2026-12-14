@@ -98,6 +98,7 @@ function createEnv(codePath, opts) {
   const triggers = [];
   const copies = [];
   let lockHeld = false;
+  const fetches = [];
 
   const ctx = {
     console,
@@ -132,6 +133,16 @@ function createEnv(codePath, opts) {
       createFolder: n => ({ name: n, getFiles: () => ({ hasNext: () => false }) }),
       getFileById: () => ({ makeCopy: name => copies.push(name) }),
     },
+    // LINE ID-token check: tokens of the form "good:<sub>:<name>:<aud>" verify, anything else fails
+    UrlFetchApp: {
+      fetch: (url, opt) => {
+        fetches.push({ url, opt });
+        const t = String((opt && opt.payload && opt.payload.id_token) || '').split(':');
+        const okTok = t[0] === 'good';
+        const body = okTok ? { sub: t[1], name: t[2], aud: t[3], exp: Math.floor(Date.now() / 1000) + 600 } : { error: 'invalid_request' };
+        return { getResponseCode: () => (okTok ? 200 : 400), getContentText: () => JSON.stringify(body) };
+      },
+    },
     ScriptApp: {
       getScriptId: () => scriptId,
       getProjectTriggers: () => triggers.slice(),
@@ -154,7 +165,7 @@ function createEnv(codePath, opts) {
     const res = method === 'GET' ? api.doGet({ parameter: payload }) : api.doPost({ postData: { contents: JSON.stringify(payload) } });
     return JSON.parse(res.content);
   };
-  return { ctx, api, books, main, props, cache, mails, triggers, copies, prodSsId, get: p => call('GET', p), post: p => call('POST', p) };
+  return { ctx, api, books, main, props, cache, mails, fetches, triggers, copies, prodSsId, get: p => call('GET', p), post: p => call('POST', p) };
 }
 
 module.exports = { createEnv };

@@ -1074,3 +1074,21 @@ body.net-busy .net-bar { opacity: 1; animation: net-move 1.1s ease-in-out infini
 .drawer-nav button > span .ic { width: 20px; height: 20px; }
 .avatar-edit-badge .ic { width: 14px; height: 14px; }
 .result-icon .ic { width: 30px; height: 30px; stroke-width: 3; }
+
+/* ---------- LINE orders (customers' orders from the LINE OA) ---------- */
+.line-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 6px;
+  border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 800; line-height: 1; }
+.line-badge[hidden] { display: none !important; }
+.drawer-nav .line-badge { margin-left: auto; }
+.btn-line-orders { color: #06C755; border-color: #06C755; }
+.line-card { display: flex; flex-direction: column; gap: 6px; }
+.line-card .history-card-head { gap: 10px; }
+.line-cust { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line-total { font-weight: 800; font-size: 16px; color: var(--green-dark); }
+.line-items { font-size: 14px; font-weight: 600; line-height: 1.45; }
+.line-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.line-phone { display: inline-flex; align-items: center; gap: 4px; color: var(--green-dark); font-weight: 700; font-size: 13px; text-decoration: none; }
+.line-phone .ic { width: 16px; height: 16px; }
+.line-deliver { margin: 4px 0 0; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.btn-link-danger { color: #C62828; font-weight: 700; }
+#page-line .history-date { margin: 16px 16px 8px; }

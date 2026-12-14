@@ -657,6 +657,10 @@ function setupV2() {
   ensureTextSheet_(ss, SHEET_ERRORS, ERRORS_HEADERS, ['timestamp']);
   ensureTextSheet_(ss, SHEET_LINEJS_CMDS, LINEJS_CMD_HEADERS, ['cmd_id', 'created_at', 'done_at']);
   ensureTextSheet_(ss, SHEET_HOLIDAYS, HOLIDAYS_HEADERS, ['date', 'store_id']);
+  // LINE ordering: LineOrders / LineCustomers / LineSlips, and the per-store
+  // LINE settings in Stores (filled in by the owner; blank = not on LINE yet)
+  ensureLineSheets_(ss);
+  LINE_STORE_COLUMNS.forEach(h => addColumnIfMissing_(ss.getSheetByName(SHEET_STORES), h));
   const hoursSh = ensureTextSheet_(ss, SHEET_HOURS, HOURS_HEADERS, ['store_id', 'open_time', 'close_time']);
   if (hoursSh.getLastRow() < 2) {
     const rows = [];
@@ -1731,7 +1735,13 @@ function buildBootstrap_(ss, clientId) {
     inventory: inventory,
     customers: customersSh ? sheetToObjects_(customersSh) : [],
     hours: hours,
+    // waiting LINE orders per store (the badge on "LINE orders"); registered users only
+    line_pending: user ? safeLinePending_(ss) : {},
   };
+}
+
+function safeLinePending_(ss) {
+  try { return linePendingCounts_(ss); } catch (err) { logError_('bootstrap/line', err); return {}; }
 }
 
 /** ================== DASHBOARD (owner only) ================== */
@@ -2422,6 +2432,392 @@ function archiveRows_(sh, archSS, pred) {
   return move.length;
 }
 
+/** ================== LINE ORDERS (customers order from the LINE OA) ==================
+ *  The customer taps "สั่งน้ำ" in the shop's LINE OA rich menu, which opens
+ *  order/ (a LIFF page) inside LINE. Their order waits in LineOrders as
+ *  รอส่ง. After delivery the courier / shop tablet confirms it in the POS
+ *  ("LINE orders" page): that saves a normal order through submitOrderV2_
+ *  (stock, stats, courier earnings exactly as a POS order) and marks the
+ *  LINE order ส่งแล้ว. Nothing here changes how POS orders are saved.
+ *
+ *  Who the customer is comes from LINE: the page sends the LIFF ID token,
+ *  verified here with LINE (Stores.line_channel_id), so nobody can order or
+ *  read history as someone else. Staging also accepts "DEV:<id>:<name>"
+ *  tokens so the page can be tested in an ordinary browser.
+ *  Per-store config lives in the Stores sheet: liff_id, line_channel_id,
+ *  promptpay_id, shop_phone — a second branch is one more filled-in row. */
+const SHEET_LINE_ORDERS = 'LineOrders';
+const SHEET_LINE_CUSTOMERS = 'LineCustomers';
+const LINE_ORDER_HEADERS = ['line_order_id', 'created_at', 'store_id', 'line_user_id', 'line_name',
+  'customer_name', 'customer_phone', 'customer_address', 'customer_note',
+  'items_json', 'item_summary', 'total', 'payment_method', 'slip_at', 'status', 'client_uid',
+  'order_id', 'courier', 'confirmed_by', 'confirmed_at', 'cancelled_by', 'cancel_reason'];
+// slips live in their own tab: ~49,000 characters each would make every read of
+// LineOrders (badge counts, the POS list) drag every image along
+const SHEET_LINE_SLIPS = 'LineSlips';
+const LINE_SLIP_HEADERS = ['line_order_id', 'uploaded_at', 'slip'];
+const LINE_CUSTOMER_HEADERS = ['line_user_id', 'store_id', 'line_name', 'name', 'phone', 'address', 'note', 'created_at', 'updated_at'];
+const LINE_STORE_COLUMNS = ['liff_id', 'line_channel_id', 'promptpay_id', 'shop_phone'];
+const LINE_PENDING = 'รอส่ง';
+const LINE_DONE = 'ส่งแล้ว';
+const LINE_CANCELLED = 'ยกเลิก';
+const LINE_MAX_PENDING = 5;      // open orders one LINE user may have at once
+const LINE_SCAN_ROWS = 1500;     // LineOrders rows looked at (newest); older ones are history only
+const SLIP_MAX_CHARS = 49000;    // one sheet cell holds ~50,000 characters
+
+function ensureLineSheets_(ss) {
+  const o = ensureTextSheet_(ss, SHEET_LINE_ORDERS, LINE_ORDER_HEADERS,
+    ['line_order_id', 'created_at', 'store_id', 'line_user_id', 'customer_phone', 'slip_at', 'client_uid', 'order_id', 'confirmed_at']);
+  const c = ensureTextSheet_(ss, SHEET_LINE_CUSTOMERS, LINE_CUSTOMER_HEADERS,
+    ['line_user_id', 'store_id', 'phone', 'created_at', 'updated_at']);
+  const s = ensureTextSheet_(ss, SHEET_LINE_SLIPS, LINE_SLIP_HEADERS, ['line_order_id', 'uploaded_at']);
+  return { orders: o, customers: c, slips: s };
+}
+
+function lineStore_(ss, storeId) {
+  const s = sheetToObjects_(ss.getSheetByName(SHEET_STORES))
+    .find(r => String(r.store_id) === String(storeId || '') && isTrue_(r.active));
+  if (!s) throw new Error('ไม่พบร้านนี้');
+  return s;
+}
+
+/** LINE user behind a LIFF ID token: { sub, name }. Throws if it isn't valid. */
+function lineUserFromToken_(store, idToken) {
+  const token = String(idToken || '').trim();
+  if (!token) throw new Error('กรุณาเปิดหน้านี้จากแอป LINE');
+  if (!isProd_() && token.indexOf('DEV:') === 0) {
+    const parts = token.split(':');
+    if (!parts[1]) throw new Error('DEV token ไม่ถูกต้อง');
+    return { sub: 'DEV-' + parts[1], name: parts.slice(2).join(':') || 'ทดสอบ' };
+  }
+  const channel = String(store.line_channel_id || '').trim();
+  if (!channel) throw new Error('ร้านนี้ยังไม่ได้ตั้งค่า LINE (line_channel_id)');
+  const cache = CacheService.getScriptCache();
+  const key = 'lt_' + token.slice(-80);
+  const hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  const res = UrlFetchApp.fetch('https://api.line.me/oauth2/v2.1/verify', {
+    method: 'post', payload: { id_token: token, client_id: channel }, muteHttpExceptions: true,
+  });
+  const j = safeJson_(res.getContentText()) || {};
+  if (res.getResponseCode() !== 200 || !j.sub || String(j.aud) !== channel) {
+    throw new Error('ยืนยันตัวตน LINE ไม่ผ่าน — ปิดแล้วเปิดหน้านี้ใหม่');
+  }
+  const who = { sub: String(j.sub), name: String(j.name || '') };
+  const ttl = Math.min(600, Math.max(30, Number(j.exp || 0) - Math.floor(Date.now() / 1000)));
+  try { cache.put(key, JSON.stringify(who), ttl); } catch (e) { /* ignore */ }
+  return who;
+}
+
+/** Menu for the LIFF page: what a customer may see — never cost or stock. */
+function lineMenu_(ss, storeId) {
+  const cache = CacheService.getScriptCache();
+  const key = 'line_menu_' + storeId;
+  const hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  const s = lineStore_(ss, storeId);
+  const items = sheetToObjects_(ss.getSheetByName(SHEET_INVENTORY))
+    .filter(i => isTrue_(i.active) && String(i.store_id) === String(storeId))
+    .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0))
+    .map(i => ({
+      item_id: String(i.item_id), item_name: String(i.item_name), price: Number(i.price || 0),
+      bundle_group: String(i.bundle_group || ''), bundle_price: i.bundle_price === '' ? '' : Number(i.bundle_price || 0),
+      image_url: String(i.image_url || ''), category: String(i.category || ''),
+    }));
+  const out = {
+    ok: true,
+    store: {
+      store_id: String(s.store_id), name: String(s.name), logo_url: String(s.logo_url || ''), color: String(s.color || ''),
+      liff_id: String(s.liff_id || ''), promptpay_id: String(s.promptpay_id || '').replace(/[^0-9]/g, ''),
+      shop_phone: String(s.shop_phone || ''),
+    },
+    items: items,
+  };
+  try { cache.put(key, JSON.stringify(out), 120); } catch (e) { /* ignore */ }
+  return out;
+}
+
+function lineOrderView_(r) {
+  return {
+    line_order_id: String(r.line_order_id), created_at: formatTimestamp_(r.created_at), store_id: String(r.store_id),
+    line_name: String(r.line_name || ''), customer_name: String(r.customer_name || ''), customer_phone: String(r.customer_phone || ''),
+    customer_address: String(r.customer_address || ''), customer_note: String(r.customer_note || ''),
+    items: safeJson_(r.items_json) || [], item_summary: String(r.item_summary || ''), total: Number(r.total || 0),
+    payment_method: String(r.payment_method || ''), has_slip: !!String(r.slip_at || ''), slip_at: formatTimestamp_(r.slip_at),
+    status: String(r.status || ''), order_id: String(r.order_id || ''), courier: String(r.courier || ''),
+    confirmed_at: formatTimestamp_(r.confirmed_at), cancel_reason: String(r.cancel_reason || ''),
+  };
+}
+
+/** Finds one LineOrders row (newest first): { row (1-based), obj, headers } or null. */
+function findLineOrder_(sh, lineOrderId) {
+  const last = sh.getLastRow();
+  if (last < 2) return null;
+  const headers = headersOf_(sh);
+  const cnt = Math.min(LINE_SCAN_ROWS, last - 1);
+  const first = last - cnt + 1;
+  const vals = sh.getRange(first, 1, cnt, headers.length).getValues();
+  const idCol = headers.indexOf('line_order_id');
+  for (let i = vals.length - 1; i >= 0; i--) {
+    if (String(vals[i][idCol]) === String(lineOrderId)) {
+      const obj = {};
+      headers.forEach((h, c) => (obj[h] = vals[i][c]));
+      return { row: first + i, obj: obj, headers: headers };
+    }
+  }
+  return null;
+}
+
+function setLineOrderFields_(sh, hit, fields) {
+  Object.keys(fields).forEach(k => {
+    const c = hit.headers.indexOf(k);
+    if (c > -1) sh.getRange(hit.row, c + 1).setValue(fields[k]);
+    hit.obj[k] = fields[k];
+  });
+}
+
+function slipFromBody_(body) {
+  if (!body.slip_base64) return '';
+  const uri = buildAvatarDataUri_(body.slip_base64, body.slip_mime || 'image/jpeg');
+  if (uri.length > SLIP_MAX_CHARS) throw new Error('รูปสลิปใหญ่เกินไป ลองเลือกรูปใหม่');
+  return uri;
+}
+
+/** Customer: saved contact details + their recent orders for this store. */
+function lineMe_(ss, body) {
+  const store = lineStore_(ss, body.store_id);
+  const who = lineUserFromToken_(store, body.id_token);
+  const sh = ensureLineSheets_(ss);
+  const prof = readTail_(sh.customers, 3000)
+    .find(r => String(r.line_user_id) === who.sub && String(r.store_id) === String(store.store_id));
+  const orders = readTail_(sh.orders, LINE_SCAN_ROWS)
+    .filter(r => String(r.line_user_id) === who.sub && String(r.store_id) === String(store.store_id))
+    .reverse().slice(0, 20).map(lineOrderView_);
+  return {
+    ok: true,
+    line_name: who.name,
+    profile: prof ? { name: String(prof.name || ''), phone: String(prof.phone || ''), address: String(prof.address || ''), note: String(prof.note || '') } : null,
+    orders: orders,
+  };
+}
+
+function upsertLineCustomer_(sh, storeId, who, c) {
+  const last = sh.getLastRow();
+  const headers = headersOf_(sh);
+  const now = nowIso_();
+  if (last >= 2) {
+    const vals = sh.getRange(2, 1, last - 1, headers.length).getValues();
+    const uc = headers.indexOf('line_user_id'), sc = headers.indexOf('store_id');
+    for (let i = 0; i < vals.length; i++) {
+      if (String(vals[i][uc]) === who.sub && String(vals[i][sc]) === String(storeId)) {
+        const row = vals[i].slice();
+        const set = (k, v) => { const j = headers.indexOf(k); if (j > -1) row[j] = v; };
+        set('line_name', who.name); set('name', c.name); set('phone', c.phone);
+        set('address', c.address); set('note', c.note); set('updated_at', now);
+        sh.getRange(i + 2, 1, 1, headers.length).setValues([row]);
+        return;
+      }
+    }
+  }
+  appendObjects_(sh, [{ line_user_id: who.sub, store_id: String(storeId), line_name: who.name, name: c.name,
+    phone: c.phone, address: c.address, note: c.note, created_at: now, updated_at: now }]);
+}
+
+/** Customer places an order. Prices come from the Inventory sheet, never the page. */
+function linePlaceOrder_(ss, body) {
+  const store = lineStore_(ss, body.store_id);
+  const who = lineUserFromToken_(store, body.id_token);
+  const c = body.customer || {};
+  const cust = {
+    name: String(c.name || '').trim().slice(0, 80),
+    phone: String(c.phone || '').replace(/[^0-9+]/g, '').slice(0, 20),
+    address: String(c.address || '').trim().slice(0, 400),
+    note: String(c.note || '').trim().slice(0, 300),
+  };
+  if (!cust.name) return { ok: false, error: 'กรุณากรอกชื่อ' };
+  if (cust.phone.replace(/\D/g, '').length < 9) return { ok: false, error: 'กรุณากรอกเบอร์โทรให้ถูกต้อง' };
+  if (!cust.address) return { ok: false, error: 'กรุณากรอกที่อยู่จัดส่ง' };
+  const pay = paymentLabel_(body.payment_method);
+  if (!pay) return { ok: false, error: 'เลือกวิธีชำระเงิน' };
+  const want = (Array.isArray(body.items) ? body.items : [])
+    .map(it => ({ item_id: String(it.item_id || ''), qty: Math.floor(Number(it.qty)) }))
+    .filter(it => it.item_id && it.qty > 0);
+  if (!want.length) return { ok: false, error: 'ยังไม่ได้เลือกสินค้า' };
+  if (want.length > 30 || want.some(it => it.qty > 99)) return { ok: false, error: 'จำนวนสินค้ามากเกินไป' };
+  const slip = pay === PAYMENT_LABELS.transfer ? slipFromBody_(body) : '';
+  const uid = String(body.client_uid || '').slice(0, 80);
+
+  return withLock_(() => {
+    const sh = ensureLineSheets_(ss);
+    const recent = readTail_(sh.orders, LINE_SCAN_ROWS);
+    if (uid) {
+      const dup = recent.find(r => String(r.client_uid) === uid && String(r.line_user_id) === who.sub);
+      if (dup) return { ok: true, duplicate: true, order: lineOrderView_(dup) };
+    }
+    const open = recent.filter(r => String(r.line_user_id) === who.sub && String(r.status) === LINE_PENDING).length;
+    if (open >= LINE_MAX_PENDING) return { ok: false, error: 'มีออเดอร์ที่รอส่งอยู่หลายรายการแล้ว กรุณาติดต่อร้าน' };
+
+    const inv = readInventory_(ss);
+    const items = [];
+    for (let i = 0; i < want.length; i++) {
+      const row = inv.byId[want[i].item_id];
+      if (!row || !isTrue_(row.active) || String(row.store_id) !== String(store.store_id)) {
+        return { ok: false, error: 'มีสินค้าที่ร้านไม่มีขายแล้ว กรุณาเปิดหน้าใหม่' };
+      }
+      items.push({ item_id: want[i].item_id, item_name: String(row.item_name), price: Number(row.price || 0), qty: want[i].qty });
+    }
+    const lineTotals = calcLineTotals_(items, inv.byId);
+    items.forEach((it, i) => (it.line_total = lineTotals[i]));
+    const total = round2_(lineTotals.reduce((s, v) => s + v, 0));
+    const now = new Date();
+    const ts = nowIso_();
+    const rec = {
+      line_order_id: 'LN-' + now.getTime() + '-' + Math.floor(Math.random() * 900 + 100),
+      created_at: ts, store_id: String(store.store_id), line_user_id: who.sub, line_name: who.name,
+      customer_name: cust.name, customer_phone: cust.phone, customer_address: cust.address, customer_note: cust.note,
+      items_json: JSON.stringify(items),
+      item_summary: items.map(it => `${it.item_name} x${it.qty} (${it.line_total}.-)`).join(', '),
+      total: total, payment_method: pay, slip_at: slip ? ts : '', status: LINE_PENDING, client_uid: uid,
+    };
+    appendObjects_(sh.orders, [rec]);
+    if (slip) appendObjects_(sh.slips, [{ line_order_id: rec.line_order_id, uploaded_at: ts, slip: slip }]);
+    try { upsertLineCustomer_(sh.customers, store.store_id, who, cust); } catch (err) { logError_('linePlaceOrder/customer', err); }
+    return { ok: true, order: lineOrderView_(rec) };
+  });
+}
+
+/** Customer's own order: attach the transfer slip, or cancel while still รอส่ง. */
+function lineCustomerOrder_(ss, body, fn) {
+  const store = lineStore_(ss, body.store_id);
+  const who = lineUserFromToken_(store, body.id_token);
+  return withLock_(() => {
+    const sheets = ensureLineSheets_(ss);
+    const hit = findLineOrder_(sheets.orders, body.line_order_id);
+    if (!hit || String(hit.obj.line_user_id) !== who.sub) return { ok: false, error: 'ไม่พบออเดอร์นี้' };
+    return fn(sheets.orders, hit, sheets);
+  });
+}
+
+function lineAttachSlip_(ss, body) {
+  const slip = slipFromBody_(body);
+  if (!slip) return { ok: false, error: 'ยังไม่ได้เลือกรูปสลิป' };
+  return lineCustomerOrder_(ss, body, (sh, hit, sheets) => {
+    if (String(hit.obj.status) === LINE_CANCELLED) return { ok: false, error: 'ออเดอร์นี้ถูกยกเลิกแล้ว' };
+    const ts = nowIso_();
+    appendObjects_(sheets.slips, [{ line_order_id: String(hit.obj.line_order_id), uploaded_at: ts, slip: slip }]);
+    setLineOrderFields_(sh, hit, { slip_at: ts, payment_method: PAYMENT_LABELS.transfer });
+    return { ok: true, order: lineOrderView_(hit.obj) };
+  });
+}
+
+function lineCancelOrder_(ss, body) {
+  return lineCustomerOrder_(ss, body, (sh, hit) => {
+    if (String(hit.obj.status) === LINE_CANCELLED) return { ok: true, duplicate: true, order: lineOrderView_(hit.obj) };
+    if (String(hit.obj.status) !== LINE_PENDING) return { ok: false, error: 'ออเดอร์นี้ส่งแล้ว ยกเลิกไม่ได้ — ติดต่อร้าน' };
+    setLineOrderFields_(sh, hit, { status: LINE_CANCELLED, cancelled_by: 'ลูกค้า', cancel_reason: 'ลูกค้ายกเลิกเอง', confirmed_at: nowIso_() });
+    return { ok: true, order: lineOrderView_(hit.obj) };
+  });
+}
+
+/** POS: waiting LINE orders of one store (+ today's finished ones), no slip images. */
+function lineOrdersForPos_(ss, storeId) {
+  const sh = ss.getSheetByName(SHEET_LINE_ORDERS);
+  if (!sh) return { pending: [], recent: [] };
+  const today = bkk_().ymd;
+  const rows = readTail_(sh, LINE_SCAN_ROWS).filter(r => String(r.store_id) === String(storeId));
+  return {
+    pending: rows.filter(r => String(r.status) === LINE_PENDING).map(lineOrderView_),
+    recent: rows.filter(r => String(r.status) !== LINE_PENDING && formatTimestamp_(r.confirmed_at || r.created_at).slice(0, 10) === today)
+      .reverse().slice(0, 30).map(lineOrderView_),
+  };
+}
+
+function getLineOrders_(ss, p) {
+  if (!findUser_(ss, p.client_id)) return { ok: false, error: 'ไม่พบผู้ใช้' };
+  if (!p.store_id) return { ok: false, error: 'missing store_id' };
+  return Object.assign({ ok: true }, lineOrdersForPos_(ss, p.store_id));
+}
+
+/** The newest slip of one LINE order. Reads the id column first and then only
+ *  the matching row, so the other images are never loaded. */
+function getLineSlip_(ss, p) {
+  if (!findUser_(ss, p.client_id)) return { ok: false, error: 'ไม่พบผู้ใช้' };
+  const sh = ss.getSheetByName(SHEET_LINE_SLIPS);
+  const last = sh ? sh.getLastRow() : 0;
+  if (last >= 2) {
+    const headers = headersOf_(sh);
+    const ids = sh.getRange(2, headers.indexOf('line_order_id') + 1, last - 1, 1).getValues();
+    for (let i = ids.length - 1; i >= 0; i--) {
+      if (String(ids[i][0]) === String(p.line_order_id)) {
+        const slip = sh.getRange(i + 2, headers.indexOf('slip') + 1).getValues()[0][0];
+        if (String(slip || '')) return { ok: true, slip: String(slip) };
+      }
+    }
+  }
+  return { ok: false, error: 'ออเดอร์นี้ยังไม่มีสลิป' };
+}
+
+/** POS, after delivery: saves the LINE order as a normal order (same rules as
+ *  submitOrder: a Store device must pick the courier, staff are the courier
+ *  themselves, the owner may pick). client_uid "LINE-<id>" makes a retry, or
+ *  two phones confirming at once, land on one order. */
+function confirmLineOrder_(ss, body) {
+  const user = findUser_(ss, body.client_id);
+  if (!user) return { ok: false, error: 'ไม่พบผู้ใช้ — กรอกชื่อในแอปก่อน' };
+  const sh = ss.getSheetByName(SHEET_LINE_ORDERS);
+  const hit = sh && findLineOrder_(sh, body.line_order_id);
+  if (!hit) return { ok: false, error: 'ไม่พบออเดอร์ LINE นี้' };
+  const o = hit.obj;
+  if (String(o.status) === LINE_DONE) return { ok: true, duplicate: true, order_id: String(o.order_id), courier: String(o.courier), total: Number(o.total) };
+  if (String(o.status) === LINE_CANCELLED) return { ok: false, error: 'ออเดอร์นี้ถูกยกเลิกแล้ว' };
+
+  const items = (safeJson_(o.items_json) || []).map(it => ({ item_id: it.item_id, item_name: it.item_name, price: it.price, qty: it.qty }));
+  const res = submitOrderV2_(ss, {
+    client_id: body.client_id, store_id: String(o.store_id), user_name: user.name, items: items,
+    courier_client_id: body.courier_client_id || '',
+    customer_name: String(o.customer_name || ''), customer_phone: String(o.customer_phone || ''),
+    customer_address: String(o.customer_address || ''),
+    customer_note: ['LINE', String(o.customer_note || '')].filter(Boolean).join(' · '),
+    save_customer: false, payment_method: String(o.payment_method || ''),
+    client_uid: 'LINE-' + String(o.line_order_id),
+  });
+  if (!res.ok) return res;
+  return withLock_(() => {
+    const again = findLineOrder_(sh, body.line_order_id);
+    if (again && String(again.obj.status) === LINE_PENDING) {
+      setLineOrderFields_(sh, again, { status: LINE_DONE, order_id: res.order_id, courier: res.courier || '', confirmed_by: user.name, confirmed_at: nowIso_() });
+    }
+    return Object.assign({}, res, { line_order_id: String(o.line_order_id) });
+  });
+}
+
+/** POS: the shop cancels a LINE order (customer changed their mind, can't deliver...). */
+function cancelLineOrder_(ss, body) {
+  const user = findUser_(ss, body.client_id);
+  if (!user) return { ok: false, error: 'ไม่พบผู้ใช้' };
+  return withLock_(() => {
+    const sh = ss.getSheetByName(SHEET_LINE_ORDERS);
+    const hit = sh && findLineOrder_(sh, body.line_order_id);
+    if (!hit) return { ok: false, error: 'ไม่พบออเดอร์ LINE นี้' };
+    if (String(hit.obj.status) === LINE_CANCELLED) return { ok: true, duplicate: true };
+    if (String(hit.obj.status) !== LINE_PENDING) return { ok: false, error: 'ออเดอร์นี้บันทึกส่งแล้ว — ยกเลิกจากประวัติออเดอร์แทน' };
+    setLineOrderFields_(sh, hit, { status: LINE_CANCELLED, cancelled_by: user.name,
+      cancel_reason: String(body.reason || '').trim().slice(0, 200) || 'ร้านยกเลิก', confirmed_at: nowIso_() });
+    return { ok: true };
+  });
+}
+
+/** How many LINE orders are waiting, per store, for the bootstrap / badge. */
+function linePendingCounts_(ss) {
+  const sh = ss.getSheetByName(SHEET_LINE_ORDERS);
+  if (!sh) return {};
+  const out = {};
+  readTail_(sh, LINE_SCAN_ROWS).forEach(r => {
+    if (String(r.status) === LINE_PENDING) out[String(r.store_id)] = (out[String(r.store_id)] || 0) + 1;
+  });
+  return out;
+}
+
 /** ================== GET ================== */
 function doGet(e) {
   const p = (e && e.parameter) || {};
@@ -2467,6 +2863,9 @@ function doGet(e) {
       return jsonOut_(getDamageReports_(ss, p));
     }
     if (action === 'getDamagePhoto') return jsonOut_(getDamagePhoto_(ss, p));
+    if (action === 'lineMenu') return jsonOut_(lineMenu_(ss, p.store_id));
+    if (action === 'getLineOrders') return jsonOut_(getLineOrders_(ss, p));
+    if (action === 'getLineSlip') return jsonOut_(getLineSlip_(ss, p));
 
     return jsonOut_({ ok: false, error: 'unknown action' });
   } catch (err) {
@@ -2505,6 +2904,14 @@ function doPost(e) {
     if (action === 'lineJsSync') return jsonOut_(lineJsSync_(ss, body));
     if (action === 'reportDamage') return jsonOut_(reportDamage_(ss, body));
     if (action === 'verifyOwnerPin') return jsonOut_(verifyOwnerPin_(ss, body));
+    // customers, from the LINE order page (identity = the LINE ID token)
+    if (action === 'lineMe') return jsonOut_(lineMe_(ss, body));
+    if (action === 'linePlaceOrder') return jsonOut_(linePlaceOrder_(ss, body));
+    if (action === 'lineAttachSlip') return jsonOut_(lineAttachSlip_(ss, body));
+    if (action === 'lineCancelOrder') return jsonOut_(lineCancelOrder_(ss, body));
+    // shop side (POS "LINE orders" page)
+    if (action === 'confirmLineOrder') return jsonOut_(confirmLineOrder_(ss, body));
+    if (action === 'cancelLineOrder') return jsonOut_(cancelLineOrder_(ss, body));
 
     if (OWNER_ACTIONS[action]) {
       const user = requireOwner_(ss, body.client_id, body.pin_token);

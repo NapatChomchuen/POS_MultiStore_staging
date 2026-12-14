@@ -50,6 +50,9 @@
   <symbol id="i-qr" viewBox="0 0 24 24"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3M21 21v.01M12 7v3a2 2 0 0 1-2 2H7M3 12h.01M12 3h.01M12 16v.01M16 12h1M21 12v.01M12 21v-1"/></symbol>
   <symbol id="i-droplet" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></symbol>
 </svg>
 <!-- first-open loading screen: hidden by app.js once the shop data has arrived -->
@@ -101,6 +104,7 @@
     <button class="btn-menu" data-open-drawer aria-label="Open menu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
     <button id="btn-back" class="btn-back" aria-label="Back"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg></button>
     <div class="order-store-name" id="order-store-name">Store</div>
+    <button class="btn-history btn-line-orders" data-nav="line" title="Orders from LINE" hidden><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg> LINE <span class="line-badge" data-line-badge></span></button>
     <button id="btn-history" class="btn-history" title="Order history"><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg> History</button>
     <div class="order-user-name" id="order-user-name"></div>
   </header>
@@ -161,6 +165,35 @@
     <div class="history-empty loading-row"><span class="spinner"></span>Loading...</div>
   </div>
 </section>
+
+<!-- ================= PAGE F: ORDERS FROM LINE (customers' LIFF orders) ================= -->
+<section id="page-line" class="page">
+  <header class="order-header">
+    <button class="btn-menu" data-open-drawer aria-label="Open menu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
+    <button class="btn-back" data-nav="back" aria-label="Back"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg></button>
+    <div class="order-store-name" id="line-store-name">LINE orders</div>
+    <button id="btn-line-refresh" class="btn-history" title="Reload" aria-label="Reload"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+  </header>
+  <p class="page-hint">Orders customers placed in LINE. After delivering, tap <b>Delivered</b> and pick who delivered it — it is then saved like any other order.</p>
+  <div class="history-list" id="line-list"><div class="history-empty loading-row"><span class="spinner"></span>Loading...</div></div>
+  <div class="history-date" id="line-done-head" hidden>Finished today</div>
+  <div class="history-list" id="line-done"></div>
+</section>
+
+<!-- ================= MODAL: CONFIRM A LINE ORDER ================= -->
+<div id="modal-line" class="modal-overlay">
+  <div class="modal-box">
+    <div class="modal-title">Delivered?</div>
+    <div class="modal-sub" id="line-confirm-sub"></div>
+    <div class="result-detail" id="line-confirm-detail"></div>
+    <div class="checkout-label">Courier</div>
+    <div id="line-courier-self" class="courier-self"></div>
+    <div id="line-courier-chips" class="courier-chips" hidden></div>
+    <button id="btn-line-confirm" class="btn-save">Delivered — save order</button>
+    <button id="btn-line-cancel-order" class="btn-cancel btn-link-danger">Cancel this order</button>
+    <button id="btn-line-close" class="btn-cancel">Close</button>
+  </div>
+</div>
 
 <!-- ================= MODAL: SAVE RESULT ================= -->
 <div id="modal-result" class="modal-overlay">
@@ -315,6 +348,7 @@
     <button type="button" data-nav="stores"><span><svg class="ic" aria-hidden="true"><use href="#i-store"/></svg></span>Stores</button>
     <button type="button" data-nav="order"><span><svg class="ic" aria-hidden="true"><use href="#i-cart"/></svg></span>New order</button>
     <button type="button" data-nav="history"><span><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg></span>Order history</button>
+    <button type="button" data-nav="line"><span><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg></span>LINE orders <span class="line-badge" data-line-badge></span></button>
     <div class="drawer-sep"></div>
     <button type="button" data-nav="damage"><span><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg></span>Report damage</button>
     <button type="button" data-nav="damage-report"><span><svg class="ic" aria-hidden="true"><use href="#i-clipboard"/></svg></span>Damage reports</button>

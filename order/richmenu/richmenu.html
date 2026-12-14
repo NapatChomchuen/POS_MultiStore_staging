@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!-- Source of richmenu.png (2500×1686, LINE "large" rich menu).
+     Re-render: msedge --headless --hide-scrollbars --window-size=2500,1686 --screenshot=richmenu.png richmenu.html
+     Tap areas to set in LINE OA Manager (template: 1 big left + 2 right):
+       A  x 0-1250,    y 0-1686   -> สั่งน้ำ       (LIFF URL)
+       B  x 1250-2500, y 0-843    -> ประวัติการสั่ง (LIFF URL + ?view=history)
+       C  x 1250-2500, y 843-1686 -> ติดต่อร้าน     (tel:0954257010) -->
+<html lang="th"><head><meta charset="UTF-8">
+<style>
+  html, body { margin: 0; width: 2500px; height: 1686px; overflow: hidden; font-family: "Leelawadee UI", "Tahoma", sans-serif; }
+  .wrap { display: grid; grid-template-columns: 1250px 1250px; grid-template-rows: 843px 843px; width: 2500px; height: 1686px; }
+  .a { grid-row: 1 / 3; background: linear-gradient(160deg, #0BC232 0%, #09AA29 55%, #078C22 100%); color: #fff;
+       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px; position: relative; overflow: hidden; }
+  .a::before, .a::after { content: ""; position: absolute; border-radius: 50%; background: rgba(255,255,255,.08); }
+  .a::before { width: 900px; height: 900px; left: -380px; top: -360px; }
+  .a::after { width: 700px; height: 700px; right: -300px; bottom: -280px; }
+  .b { background: #FFF2E8; color: #171826; }
+  .c { background: #FC8019; color: #fff; }
+  .b, .c { display: flex; align-items: center; gap: 50px; padding: 0 80px; border-left: 10px solid #fff; }
+  .b { border-bottom: 5px solid #fff; }
+  .c { border-top: 5px solid #fff; }
+  svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .big { font-size: 260px; font-weight: 700; line-height: 1; letter-spacing: 4px; position: relative; }
+  .sub { font-size: 76px; font-weight: 600; opacity: .95; position: relative; }
+  .pill { margin-top: 30px; background: #fff; color: #078C22; font-size: 80px; font-weight: 700; padding: 26px 90px; border-radius: 120px; position: relative;
+          box-shadow: 0 16px 40px rgba(0,0,0,.18); }
+  .t1 { font-size: 116px; font-weight: 700; line-height: 1.1; white-space: nowrap; }
+  .t2 { font-size: 66px; font-weight: 600; opacity: .85; margin-top: 14px; }
+  .icon-circle { width: 300px; height: 300px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+  .b .icon-circle { background: #fff; color: #FC8019; }
+  .c .icon-circle { background: rgba(255,255,255,.22); color: #fff; }
+</style></head>
+<body><div class="wrap">
+  <div class="a">
+    <svg width="330" height="330" viewBox="0 0 24 24" stroke-width="1.6" style="position:relative"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></svg>
+    <div class="big">สั่งน้ำ</div>
+    <div class="sub">เลือกน้ำ · ใส่ที่อยู่ · ส่งถึงบ้าน</div>
+    <div class="pill">แตะเพื่อสั่งเลย</div>
+  </div>
+  <div class="b">
+    <div class="icon-circle"><svg width="170" height="170" viewBox="0 0 24 24" stroke-width="1.8"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></div>
+    <div><div class="t1">ประวัติการสั่ง</div><div class="t2">ดูสถานะ · แนบสลิป</div></div>
+  </div>
+  <div class="c">
+    <div class="icon-circle"><svg width="160" height="160" viewBox="0 0 24 24" stroke-width="1.8"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg></div>
+    <div><div class="t1">ติดต่อร้าน</div><div class="t2">โทร 095-425-7010</div></div>
+  </div>
+</div></body></html>
