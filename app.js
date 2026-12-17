@@ -1400,8 +1400,8 @@ function renderHistory() {
           ${replacedBy ? `<button type="button" class="history-link" data-goto="${escapeHtml(replacedBy)}">Replaced by the new order ${escapeHtml(replacedBy)} →</button>` : ''}
           ${o.edited_from ? `<button type="button" class="history-link" data-goto="${escapeHtml(o.edited_from)}">← Replaces the old order ${escapeHtml(o.edited_from)}</button>` : ''}
           ${o.edit_note ? `<div class="history-edit-note">${escapeHtml(o.edit_note)}</div>` : ''}
-          ${o.edit_lock === 'paid' ? `<div class="history-edit-note">${ic('lock')} Courier already paid — only the payment method can be changed</div>` : ''}
-          ${o.edit_lock === 'line' ? `<div class="history-edit-note">${ic('lock')} LINE order — only the payment method can be changed</div>` : ''}
+          ${!voided && o.edit_lock === 'paid' ? `<div class="history-edit-note">${ic('lock')} Courier already paid — only the payment method can be changed</div>` : ''}
+          ${!voided && o.edit_lock === 'line' ? `<div class="history-edit-note">${ic('lock')} LINE order — only the payment method can be changed</div>` : ''}
           ${voided ? '' : `<div class="history-detail-btns">
             ${editable ? `<button class="history-edit-btn" data-edit="${oid}">${ic('edit')} ${o.edit_lock ? 'Change payment' : 'Edit this order'}</button>` : ''}
             <button class="history-void-btn" data-void="${oid}">Void this order</button>
