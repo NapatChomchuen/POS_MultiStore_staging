@@ -4,7 +4,7 @@
 > ทดสอบไปบางส่วนแล้ว แต่ยังไม่ลงตัว เจ้าของร้านจะเป็นคนบอกเองว่าผ่านเมื่อไหร่
 >
 > - ระบบจริงตอนนี้: POS v2 deployment **เวอร์ชัน 8** (ปล่อย 2026-12-17, tag `release-2026-12-17`, ย้อนกลับ = เวอร์ชัน 7) · หน้าเว็บ `pos-v2-47` — **staging ต้อง bump sw เกิน 47**
-> - staging ตอนนี้: Apps Script **POS staging เวอร์ชัน 13**, หน้าเว็บ commit ล่าสุดบน branch `staging`
+> - staging ตอนนี้: Apps Script **POS staging เวอร์ชัน 15** (sw `pos-v2-49`), หน้าเว็บ commit ล่าสุดบน branch `staging`
 > - ที่เหลือใน staging ตอนนี้: **ชุดที่ 1 (LINE) เท่านั้น** — ชุด 2, 3 และ 4 ปล่อยแล้ว (ดูประวัติด้านล่าง)
 > - หมายเหตุ: ชุด 2–4 ขึ้นระบบจริงด้วยการ cherry-pick (ไม่ใช่ merge) — ตอนปล่อยชุด 1 ให้ merge `staging` เข้า `main` แล้วคาดว่าจะมี conflict เล็กน้อยใน `style.css` / `sw.js` / `tests/test_code.js`
 > - เช็ครายการจริงจาก git ได้เสมอ: `git log --oneline main..staging`
