@@ -88,7 +88,7 @@ const ORDERS_HEADERS = [
   'courier_client_id', // app user who delivered it (courier = that user's courier name)
   'payment_method',  // 'โอน' / 'เงินสด' as picked in the bill (blank on orders before 2026-12)
   'edited_from',     // order_id this row replaced (see editOrderV2_)
-  'edit_note',       // on a replaced row: "แก้เป็น <new id> โดย <name> <time>"
+  'edit_note',       // "Replaced by <new id> · by <name> · <time>" / "Payment changed: Cash → Transfer · by …"
 ];
 const ORDER_EDIT_COLUMNS = ['edited_from', 'edit_note'];
 
@@ -1483,6 +1483,11 @@ function orderEditLock_(r, storeId) {
  *  owner / shop tablet picks another. Locked orders (see orderEditLock_) only
  *  get their payment method changed, in place. Allowed for whoever saved the
  *  order and for Owner/Admin. Idempotent by client_uid. */
+/** Payment value as stored in the sheet (โอน / เงินสด) -> English for edit notes. */
+function payLabelEn_(v) {
+  return { 'โอน': 'Transfer', 'เงินสด': 'Cash' }[String(v || '')] || 'Not set';
+}
+
 /** Same item ids with the same quantities (order and price ignored). */
 function sameItems_(itemsJson, items) {
   const count = list => {
@@ -1527,7 +1532,7 @@ function editOrderV2_(ss, body) {
         courier: String(r.courier || ''), customer_name: String(r.customer_name || ''), timestamp: formatTimestamp_(r.timestamp) };
       if (pay === before) return Object.assign(same, { unchanged: true });
       setCell('payment_method', pay);
-      setCell('edit_note', `เปลี่ยนวิธีจ่าย ${before || 'ไม่ระบุ'} → ${pay || 'ไม่ระบุ'} โดย ${editorName} ${stamp}`);
+      setCell('edit_note', `Payment changed: ${payLabelEn_(before)} → ${payLabelEn_(pay)} · by ${editorName} · ${stamp}`);
       try {
         const costs = costMap_(readInventory_(ss).rows);
         const oldO = orderForStats_(r, body.store_id);
@@ -1574,7 +1579,7 @@ function editOrderV2_(ss, body) {
       courier_client_id: courierClientId,
       from: String(r.order_id),
     });
-    setCell('edit_note', `แก้เป็น ${res.order_id || '-'} โดย ${editorName} ${stamp}`);
+    setCell('edit_note', `Replaced by ${res.order_id || '-'} · by ${editorName} · ${stamp}`);
     res.edited_from = String(r.order_id);
     return res;
   });

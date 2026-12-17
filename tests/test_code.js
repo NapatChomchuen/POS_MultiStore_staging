@@ -424,7 +424,7 @@ ok(post({ action: 'editOrder', client_id: 'CID-nobody', store_id: 'shop_a', orde
 const e1 = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e0.order_id, items: [I('a3', 3)], payment_method: 'cash', customer_name: 'ลุงชม', client_uid: 'E-1' });
 ok(e1.ok && e1.order_id !== e0.order_id && e1.edited_from === e0.order_id, 'the saver can edit: a new order replaces the old one');
 const oldR = ordRow(r => r.order_id === e0.order_id), newR = ordRow(r => r.order_id === e1.order_id);
-ok(oldR.status === 'ยกเลิก' && String(oldR.edit_note).includes(e1.order_id), 'old order is voided with a note pointing at the new one');
+ok(oldR.status === 'ยกเลิก' && String(oldR.edit_note).indexOf('Replaced by ' + e1.order_id + ' · by ') === 0, 'old order is voided with a note pointing at the new one');
 ok(newR.edited_from === e0.order_id && newR.timestamp === orig.timestamp && newR.client_id === 'CID-f1' && newR.courier === orig.courier, 'new order keeps the original time, saver and courier');
 ok(newR.payment_method === 'เงินสด' && newR.customer_name === 'ลุงชม' && newR.total === e1.total && e1.total === 110, 'new order has the edited items (3-pack price), payment and customer');
 ok(stock('a3') === sA3 - 3, 'stock: old qty returned, new qty taken (net = the edited order)');
@@ -448,7 +448,7 @@ const eP = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', 
   customer_name: cur.customer_name, customer_phone: cur.customer_phone, customer_address: cur.customer_address, customer_note: cur.customer_note, client_uid: 'E-P' });
 const curA = ordRow(r => r.order_id === e3.order_id);
 ok(eP.ok && eP.payment_only && eP.order_id === e3.order_id && sheetObjs('Orders_shop_a').length === rowsB, 'full edit with the same items / customer / courier = payment changed in place, no new order');
-ok(curA.status === 'บันทึกแล้ว' && curA.payment_method === 'โอน' && String(curA.edit_note).indexOf('เปลี่ยนวิธีจ่าย') === 0 && stock('a3') === sB, '...order kept, note says payment changed, stock untouched');
+ok(curA.status === 'บันทึกแล้ว' && curA.payment_method === 'โอน' && String(curA.edit_note).indexOf('Payment changed: Cash → Transfer · by ') === 0 && stock('a3') === sB, '...order kept, note says payment changed, stock untouched');
 const eP2 = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e3.order_id, items: [I('a3', 2)], payment_method: 'transfer',
   customer_name: cur.customer_name, client_uid: 'E-P2' });
 ok(eP.courier === cur.courier && eP.timestamp === cur.timestamp, 'payment-only reply carries the order\'s own courier and time (result popup)');
