@@ -87,7 +87,10 @@ const ORDERS_HEADERS = [
   'stock_json',      // [{item_id, qty}] packs actually deducted — restored exactly on void
   'courier_client_id', // app user who delivered it (courier = that user's courier name)
   'payment_method',  // 'โอน' / 'เงินสด' as picked in the bill (blank on orders before 2026-12)
+  'edited_from',     // order_id this row replaced (see editOrderV2_)
+  'edit_note',       // on a replaced row: "แก้เป็น <new id> โดย <name> <time>"
 ];
+const ORDER_EDIT_COLUMNS = ['edited_from', 'edit_note'];
 
 // what the app sends -> what the sheet shows; anything else is stored blank
 const PAYMENT_LABELS = { transfer: 'โอน', cash: 'เงินสด' };
@@ -650,7 +653,7 @@ function setupV2() {
 
   ss.getSheets().forEach(sh => {
     if (sh.getName().indexOf(ORDERS_PREFIX) === 0) {
-      ['after_hours', 'outsourced', 'stock_json', 'courier_client_id', 'payment_method'].forEach(h => addColumnIfMissing_(sh, h));
+      ['after_hours', 'outsourced', 'stock_json', 'courier_client_id', 'payment_method'].concat(ORDER_EDIT_COLUMNS).forEach(h => addColumnIfMissing_(sh, h));
     }
   });
 
@@ -1222,6 +1225,9 @@ function getOrders_(ss, storeId, limit) {
       after_hours: isTrue_(r.after_hours),
       outsourced: String(r.outsourced || ''),
       payment_method: String(r.payment_method || ''),
+      edit_lock: orderEditLock_(r, storeId),
+      edited_from: String(r.edited_from || ''),
+      edit_note: String(r.edit_note || ''),
       items: items,
     });
   }
@@ -1269,13 +1275,29 @@ function submitOrderV2_(ss, body) {
       const existing = findOrderByClientUid_(sh, body.client_uid);
       if (existing) return { ok: true, order_id: existing.order_id, total: existing.total, duplicate: true };
     }
+    return saveOrderCore_(ss, sh, body, null);
+  });
+}
 
+/** Writes one order row + its stock moves + stats. Called under the lock by
+ *  submitOrderV2_ (edit = null) and by editOrderV2_, which passes the original
+ *  order's time, saver and courier so the replacement lands exactly where the
+ *  old one was (same day and hour in the stats, same courier unless changed). */
+function saveOrderCore_(ss, sh, body, edit) {
+  {
     const items = (body.items || []).filter(it => Number(it.qty) > 0);
     if (!items.length) return { ok: false, error: 'ไม่มีสินค้าในออเดอร์' };
 
     const now = new Date();
-    const t = bkk_(now);
-    const orderId = 'ORD-' + now.getTime();
+    let orderId = 'ORD-' + now.getTime();
+    if (edit) { // never reuse an id that is already in the sheet (the row being replaced, say)
+      const idCol = headersOf_(sh).indexOf('order_id');
+      const taken = {};
+      if (idCol > -1 && sh.getLastRow() > 1) sh.getRange(2, idCol + 1, sh.getLastRow() - 1, 1).getValues().forEach(v => (taken[String(v[0])] = true));
+      for (let k = 2; taken[orderId]; k++) orderId = 'ORD-' + now.getTime() + '-' + k;
+    }
+    const timestamp = edit ? edit.timestamp : nowIso_();
+    const t = edit ? { ymd: timestamp.slice(0, 10), hour: timestamp.slice(11, 13) || '00' } : bkk_(now);
     const inv = readInventory_(ss);
     const lineTotals = calcLineTotals_(items, inv.byId);
     const total = round2_(lineTotals.reduce((s, v) => s + v, 0));
@@ -1294,15 +1316,18 @@ function submitOrderV2_(ss, body) {
     const outsourcedText = itemsWithTotals.filter(it => it.outsourced).map(it => `${it.item_name} x${it.qty}`).join(', ');
 
     let afterHours = false;
-    try { afterHours = !storeOpenState_(readHours_(ss), body.store_id, now).open; } catch (err) { logError_('submitOrder/hours', err); }
+    if (edit) afterHours = edit.after_hours;
+    else {
+      try { afterHours = !storeOpenState_(readHours_(ss), body.store_id, now).open; } catch (err) { logError_('submitOrder/hours', err); }
+    }
 
     // The courier is the app user saving the order. Only Owner/Admin may record
     // an order for someone else (courier_client_id); what the phone sends as
     // `courier` is ignored, so a rider can never credit an order to anyone else.
     // A Store device (the shared tablet) is nobody: its staff must pick the courier.
-    const saver = findUser_(ss, body.client_id);
+    const saver = edit ? null : findUser_(ss, body.client_id);
     let courierUser = saver;
-    if (saver && isStoreDevice_(saver)) {
+    if (edit) { /* courier decided by editOrderV2_ */ } else if (saver && isStoreDevice_(saver)) {
       if (!body.courier_client_id) return { ok: false, error: 'เลือกคนส่งก่อนบันทึก' };
       courierUser = findUser_(ss, body.courier_client_id);
       if (!courierUser || isStoreDevice_(courierUser)) return { ok: false, error: 'ไม่พบผู้ใช้ที่เลือกเป็นคนส่ง' };
@@ -1310,19 +1335,18 @@ function submitOrderV2_(ss, body) {
       courierUser = findUser_(ss, body.courier_client_id);
       if (!courierUser) return { ok: false, error: 'ไม่พบผู้ใช้ที่เลือกเป็นคนส่ง' };
     }
-    const courierName = courierUser ? courierNameOf_(courierUser) : String(body.courier || '').trim();
-    const courierClientId = courierUser ? String(courierUser.client_id) : '';
+    const courierName = edit ? edit.courier : courierUser ? courierNameOf_(courierUser) : String(body.courier || '').trim();
+    const courierClientId = edit ? edit.courier_client_id : courierUser ? String(courierUser.client_id) : '';
 
     const customerFields = upsertCustomerIfNeeded_(ss, body);
     const dedList = Object.keys(plan.ded).map(k => ({ item_id: k, qty: plan.ded[k] }));
-    const timestamp = nowIso_();
 
     sh.appendRow(buildOrderRow_(sh, Object.assign({
       order_id: orderId,
       timestamp: timestamp,
       store_id: body.store_id,
-      client_id: body.client_id,
-      user_name: saver ? saver.name : (body.user_name || ''),
+      client_id: edit ? edit.client_id : body.client_id,
+      user_name: edit ? edit.user_name : saver ? saver.name : (body.user_name || ''),
       items_json: JSON.stringify(itemsWithTotals),
       item_summary: summary,
       total: total,
@@ -1335,6 +1359,7 @@ function submitOrderV2_(ss, body) {
       outsourced: outsourcedText,
       stock_json: dedList.length ? JSON.stringify(dedList) : '',
       payment_method: paymentLabel_(body.payment_method),
+      edited_from: edit ? edit.from : '',
     }, customerFields)));
 
     const stockAfter = {};
@@ -1345,7 +1370,7 @@ function submitOrderV2_(ss, body) {
         const after = round2_(Number(s.stock_qty) - d.qty);
         setStockCell_(inv, d.item_id, after);
         stockAfter[d.item_id] = after;
-        moves.push({ timestamp: timestamp, store_id: body.store_id, item_id: d.item_id, item_name: s.item_name, change: -d.qty, balance_after: after, type: 'ขาย', ref: orderId, user_name: body.user_name || '', note: '' });
+        moves.push({ timestamp: nowIso_(), store_id: body.store_id, item_id: d.item_id, item_name: s.item_name, change: -d.qty, balance_after: after, type: edit ? 'ขาย (แก้ไขออเดอร์)' : 'ขาย', ref: orderId, user_name: body.user_name || '', note: '' });
       });
       appendMoves_(ss, moves);
     } catch (err) {
@@ -1371,30 +1396,43 @@ function submitOrderV2_(ss, body) {
       outsourced_items: itemsWithTotals.filter(it => it.outsourced).map(it => `${it.item_name} x${it.qty}`),
       stock_after: stockAfter,
     };
-  });
+  }
+}
+
+/** Finds an order row by id (newest first). { error } when it isn't there. */
+function findOrderRow_(ss, storeId, orderId) {
+  const sh = ss.getSheetByName(ORDERS_PREFIX + storeId);
+  if (!sh) return { error: 'ไม่พบชีตออเดอร์ของร้านนี้' };
+  const headers = headersOf_(sh);
+  const idCol = headers.indexOf('order_id');
+  if (idCol === -1 || headers.indexOf('status') === -1) return { error: 'โครงสร้างชีตไม่ถูกต้อง' };
+  const lastRow = sh.getLastRow();
+  if (lastRow < 2) return { error: 'ไม่พบออเดอร์นี้' };
+  const ids = sh.getRange(2, idCol + 1, lastRow - 1, 1).getValues();
+  let rowNum = -1;
+  for (let i = ids.length - 1; i >= 0; i--) {
+    if (String(ids[i][0]) === String(orderId)) { rowNum = i + 2; break; }
+  }
+  if (rowNum === -1) return { error: 'ไม่พบออเดอร์นี้' };
+  const row = sh.getRange(rowNum, 1, 1, headers.length).getValues()[0];
+  const r = {};
+  headers.forEach((h, i) => (r[h] = row[i]));
+  return { sh, headers, rowNum, r };
 }
 
 function voidOrderV2_(ss, body) {
   return withLock_(() => {
-    const sh = ss.getSheetByName(ORDERS_PREFIX + body.store_id);
-    if (!sh) return { ok: false, error: 'ไม่พบชีตออเดอร์ของร้านนี้' };
-    const headers = headersOf_(sh);
-    const idCol = headers.indexOf('order_id');
+    const found = findOrderRow_(ss, body.store_id, body.order_id);
+    if (found.error) return { ok: false, error: found.error };
+    return voidOrderCore_(ss, body, found, 'คืนจากยกเลิกออเดอร์');
+  });
+}
+
+/** Marks a found row void, puts its stock back and takes it out of the stats. */
+function voidOrderCore_(ss, body, found, moveType) {
+  {
+    const { sh, headers, rowNum, r } = found;
     const statusCol = headers.indexOf('status');
-    if (idCol === -1 || statusCol === -1) return { ok: false, error: 'โครงสร้างชีตไม่ถูกต้อง' };
-    const lastRow = sh.getLastRow();
-    if (lastRow < 2) return { ok: false, error: 'ไม่พบออเดอร์นี้' };
-
-    const ids = sh.getRange(2, idCol + 1, lastRow - 1, 1).getValues();
-    let rowNum = -1;
-    for (let i = ids.length - 1; i >= 0; i--) {
-      if (String(ids[i][0]) === String(body.order_id)) { rowNum = i + 2; break; }
-    }
-    if (rowNum === -1) return { ok: false, error: 'ไม่พบออเดอร์นี้' };
-
-    const row = sh.getRange(rowNum, 1, 1, headers.length).getValues()[0];
-    const r = {};
-    headers.forEach((h, i) => (r[h] = row[i]));
     if (String(r.status || '').trim() === ORDER_STATUS_VOID) return { ok: true, already: true };
 
     sh.getRange(rowNum, statusCol + 1).setValue(ORDER_STATUS_VOID);
@@ -1411,7 +1449,7 @@ function voidOrderV2_(ss, body) {
         if (!isTracked_(s)) return;
         const after = round2_(Number(s.stock_qty) + Number(d.qty));
         setStockCell_(inv, String(d.item_id), after);
-        moves.push({ timestamp: nowIso_(), store_id: body.store_id, item_id: d.item_id, item_name: s.item_name, change: Number(d.qty), balance_after: after, type: 'คืนจากยกเลิกออเดอร์', ref: body.order_id, user_name: body.user_name || '', note: '' });
+        moves.push({ timestamp: nowIso_(), store_id: body.store_id, item_id: d.item_id, item_name: s.item_name, change: Number(d.qty), balance_after: after, type: moveType, ref: body.order_id, user_name: body.user_name || '', note: '' });
       });
       appendMoves_(ss, moves);
     } catch (err) {
@@ -1426,6 +1464,93 @@ function voidOrderV2_(ss, body) {
     invalidateDashboard_();
     CacheService.getScriptCache().remove('earnings');
     return { ok: true };
+  }
+}
+
+/** Why an order can only have its payment method changed ('' = fully editable):
+ *  'paid' = the courier's commission for it was already paid out (shop_a), so its
+ *  items/courier must not move; 'line' = it came from a LINE order, whose record
+ *  the customer also sees. */
+function orderEditLock_(r, storeId) {
+  if (String(storeId) === 'shop_a' && isTrue_(r.commission_paid)) return 'paid';
+  if (String(r.client_uid || '').indexOf('LINE-') === 0) return 'line';
+  return '';
+}
+
+/** Edit = void the old order + save the new one, in ONE locked step.
+ *  The replacement keeps the original time (so it stays on the same day in the
+ *  stats and history), the original saver, and the original courier unless the
+ *  owner / shop tablet picks another. Locked orders (see orderEditLock_) only
+ *  get their payment method changed, in place. Allowed for whoever saved the
+ *  order and for Owner/Admin. Idempotent by client_uid. */
+function editOrderV2_(ss, body) {
+  return withLock_(() => {
+    const found = findOrderRow_(ss, body.store_id, body.order_id);
+    if (found.error) return { ok: false, error: found.error };
+    const { sh, r } = found;
+    ORDER_EDIT_COLUMNS.forEach(h => addColumnIfMissing_(sh, h));
+    found.headers = headersOf_(sh);
+
+    if (body.client_uid) {
+      const existing = findOrderByClientUid_(sh, body.client_uid);
+      if (existing) return { ok: true, order_id: existing.order_id, total: existing.total, duplicate: true };
+    }
+    if (String(r.status || '').trim() === ORDER_STATUS_VOID) return { ok: false, error: 'ออเดอร์นี้ถูกยกเลิกแล้ว แก้ไขไม่ได้' };
+
+    const editor = findUser_(ss, body.client_id);
+    const mayEdit = String(r.client_id) === String(body.client_id) || (editor && isOwner_(editor));
+    if (!mayEdit) return { ok: false, error: 'แก้ได้เฉพาะคนที่บันทึกออเดอร์นี้ หรือเจ้าของร้าน' };
+    const editorName = editor ? editor.name : (body.user_name || '');
+    const stamp = nowIso_();
+    const setCell = (h, v) => sh.getRange(found.rowNum, found.headers.indexOf(h) + 1).setValue(v);
+
+    const lock = orderEditLock_(r, body.store_id);
+    if (lock || body.payment_only) {
+      const pay = paymentLabel_(body.payment_method);
+      const before = String(r.payment_method || '');
+      if (pay === before) return { ok: true, order_id: r.order_id, total: Number(r.total || 0), payment_only: true, lock: lock, unchanged: true };
+      setCell('payment_method', pay);
+      setCell('edit_note', `เปลี่ยนวิธีจ่าย ${before || 'ไม่ระบุ'} → ${pay || 'ไม่ระบุ'} โดย ${editorName} ${stamp}`);
+      try {
+        const costs = costMap_(readInventory_(ss).rows);
+        const oldO = orderForStats_(r, body.store_id);
+        const newO = orderForStats_(Object.assign({}, r, { payment_method: pay }), body.store_id);
+        const deltas = statDeltasForOrder_(oldO, costs, -1, false);
+        mergeDeltas_(deltas, statDeltasForOrder_(newO, costs, 1, false));
+        upsertDaily_(ss, deltas);
+      } catch (err) {
+        logError_('editOrder/stats', err, { order_id: r.order_id });
+      }
+      invalidateDashboard_();
+      return { ok: true, order_id: r.order_id, total: Number(r.total || 0), payment_only: true, lock: lock, payment_method: pay };
+    }
+
+    const items = (body.items || []).filter(it => Number(it.qty) > 0);
+    if (!items.length) return { ok: false, error: 'ไม่มีสินค้าในออเดอร์' };
+
+    // courier: unchanged unless the owner / shop tablet picked someone
+    let courier = String(r.courier || '').trim();
+    let courierClientId = String(r.courier_client_id || '');
+    if (body.courier_client_id && editor && (isOwner_(editor) || isStoreDevice_(editor))) {
+      const u = findUser_(ss, body.courier_client_id);
+      if (!u || isStoreDevice_(u)) return { ok: false, error: 'ไม่พบผู้ใช้ที่เลือกเป็นคนส่ง' };
+      courier = courierNameOf_(u);
+      courierClientId = String(u.client_id);
+    }
+
+    voidOrderCore_(ss, { store_id: body.store_id, order_id: r.order_id, user_name: editorName }, found, 'คืนจากแก้ไขออเดอร์');
+    const res = saveOrderCore_(ss, sh, body, {
+      timestamp: formatTimestamp_(r.timestamp),
+      after_hours: isTrue_(r.after_hours),
+      client_id: String(r.client_id || ''),
+      user_name: String(r.user_name || ''),
+      courier: courier,
+      courier_client_id: courierClientId,
+      from: String(r.order_id),
+    });
+    setCell('edit_note', `แก้เป็น ${res.order_id || '-'} โดย ${editorName} ${stamp}`);
+    res.edited_from = String(r.order_id);
+    return res;
   });
 }
 
@@ -3031,7 +3156,7 @@ const OWNER_ACTIONS = {
 const MEMBER_GET = ['getStores', 'getInventory', 'getCouriers', 'getUser', 'getCourierEarnings',
   'getCourierEarningDetail', 'getCustomers', 'getOrders', 'getDamageReports', 'getDamagePhoto',
   'getLineOrders', 'getLineSlip', 'getDashboard'];
-const MEMBER_POST = ['submitOrder', 'voidOrder', 'resetCourierEarnings', 'reportDamage',
+const MEMBER_POST = ['submitOrder', 'voidOrder', 'editOrder', 'resetCourierEarnings', 'reportDamage',
   'verifyOwnerPin', 'confirmLineOrder', 'cancelLineOrder'];
 
 function notMemberOut_(err) {
@@ -3048,6 +3173,7 @@ function doPost(e) {
 
     if (action === 'submitOrder') return jsonOut_(submitOrderV2_(ss, body));
     if (action === 'voidOrder') return jsonOut_(voidOrderV2_(ss, body));
+    if (action === 'editOrder') return jsonOut_(editOrderV2_(ss, body));
     if (action === 'registerUser') return jsonOut_(registerUser_(ss, body));
     if (action === 'resetCourierEarnings') return jsonOut_(resetCourierEarnings_(ss, body));
     if (action === 'lineJsSync') return jsonOut_(lineJsSync_(ss, body));

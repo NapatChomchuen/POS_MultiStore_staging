@@ -15,6 +15,7 @@ function sheetObjs(name) {
   const [h, ...rows] = sh.data;
   return rows.filter(r => r.some(v => v !== '')).map(r => Object.fromEntries(h.map((k, i) => [k, r[i] === undefined ? '' : r[i]])));
 }
+const isTrue = v => v === true || String(v).toUpperCase() === 'TRUE';
 const round2 = n => Math.round(n * 100) / 100;
 function stock(id) { return sheetObjs('Inventory').find(r => r.item_id === id).stock_qty; }
 function setCell(sheet, matchCol, matchVal, col, val) {
@@ -409,6 +410,52 @@ const dashInv = get({ action: 'getDashboard', client_id: 'CID-owner', fresh: '1'
 ok(dashInv.some(i => 'image_url' in i), 'dashboard inventory carries image_url (top-items table)');
 const histP = get({ action: 'getOrders', store_id: 'shop_a', limit: 10, client_id: 'CID-rider' }).orders;
 ok(histP.some(o => o.payment_method === 'โอน') && histP.some(o => o.payment_method === 'เงินสด'), 'history shows the payment method');
+
+console.log('18b. edit order (void + re-save in one step)');
+api.nightlyMaintenance(); // start from rebuilt stats (earlier tests write some rows straight into the sheet)
+const ordRow = pred => sheetObjs('Orders_shop_a').find(pred);
+const sA3 = stock('a3');
+const e0 = post({ action: 'submitOrder', client_id: 'CID-f1', store_id: 'shop_a', items: [I('a3', 1)], payment_method: 'transfer', client_uid: 'E-0' });
+ok(e0.ok, 'order to edit saved');
+const orig = ordRow(r => r.client_uid === 'E-0');
+const rowsBefore = sheetObjs('Orders_shop_a').length;
+ok(!post({ action: 'editOrder', client_id: 'CID-rider', store_id: 'shop_a', order_id: e0.order_id, items: [I('a3', 2)], payment_method: 'cash', client_uid: 'E-x' }).ok, "a rider cannot edit someone else's order");
+ok(post({ action: 'editOrder', client_id: 'CID-nobody', store_id: 'shop_a', order_id: e0.order_id, items: [I('a3', 2)], client_uid: 'E-y' }).not_approved, 'unknown phone refused (device gate)');
+const e1 = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e0.order_id, items: [I('a3', 3)], payment_method: 'cash', customer_name: 'ลุงชม', client_uid: 'E-1' });
+ok(e1.ok && e1.order_id !== e0.order_id && e1.edited_from === e0.order_id, 'the saver can edit: a new order replaces the old one');
+const oldR = ordRow(r => r.order_id === e0.order_id), newR = ordRow(r => r.order_id === e1.order_id);
+ok(oldR.status === 'ยกเลิก' && String(oldR.edit_note).includes(e1.order_id), 'old order is voided with a note pointing at the new one');
+ok(newR.edited_from === e0.order_id && newR.timestamp === orig.timestamp && newR.client_id === 'CID-f1' && newR.courier === orig.courier, 'new order keeps the original time, saver and courier');
+ok(newR.payment_method === 'เงินสด' && newR.customer_name === 'ลุงชม' && newR.total === e1.total && e1.total === 110, 'new order has the edited items (3-pack price), payment and customer');
+ok(stock('a3') === sA3 - 3, 'stock: old qty returned, new qty taken (net = the edited order)');
+const e1b = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e0.order_id, items: [I('a3', 3)], payment_method: 'cash', client_uid: 'E-1' });
+ok(e1b.ok && e1b.duplicate && sheetObjs('Orders_shop_a').length === rowsBefore + 1, 'retrying the same edit does not save twice');
+ok(!post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e0.order_id, items: [I('a3', 1)], client_uid: 'E-2' }).ok, 'a replaced (voided) order cannot be edited again');
+ok(!post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e1.order_id, items: [], client_uid: 'E-3' }).ok, 'an edit with no items is refused (nothing voided)');
+ok(ordRow(r => r.order_id === e1.order_id).status === 'บันทึกแล้ว', '...and the order is still there');
+const e2 = post({ action: 'editOrder', client_id: 'CID-owner', store_id: 'shop_a', order_id: e1.order_id, items: [I('a3', 3)], payment_method: 'cash', courier_client_id: 'CID-rider', client_uid: 'E-4' });
+ok(e2.ok && ordRow(r => r.order_id === e2.order_id).courier === 'ไนซ์', 'the owner can edit anyone\'s order and move it to another courier');
+const e3 = post({ action: 'editOrder', client_id: 'CID-owner', store_id: 'shop_a', order_id: e2.order_id, items: [I('a3', 2)], payment_method: 'cash', client_uid: 'E-5' });
+ok(e3.ok && ordRow(r => r.order_id === e3.order_id).courier === 'ไนซ์' && ordRow(r => r.order_id === e3.order_id).client_id === 'CID-f1', 'no courier picked = courier and saver unchanged');
+ok(stock('a3') === sA3 - 2, 'stock still matches after three edits');
+const snapE = JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === today && nonZero(x)).map(key).sort());
+api.nightlyMaintenance();
+ok(JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === today && nonZero(x)).map(key).sort()) === snapE, 'stats after edits == nightly rebuild');
+
+console.log('18c. edit lock once the courier is paid');
+ok(post({ action: 'resetCourierEarnings', client_id: 'CID-owner', courier: 'ไนซ์' }).ok, 'owner pays ไนซ์');
+const lockedO = get({ action: 'getOrders', store_id: 'shop_a', limit: 50, client_id: 'CID-f1' }).orders.find(o => o.order_id === e3.order_id);
+ok(lockedO.edit_lock === 'paid', 'history marks the paid order as locked');
+const cashBefore = (payDs('เงินสด') || {}).revenue || 0, transferBefore = (payDs('โอน') || {}).revenue || 0;
+const e4 = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e3.order_id, items: [I('a3', 5)], payment_method: 'transfer', client_uid: 'E-6' });
+const lockedR = ordRow(r => r.order_id === e3.order_id);
+ok(e4.ok && e4.payment_only && e4.lock === 'paid' && e4.order_id === e3.order_id, 'paid order: only the payment method is changed, in place');
+ok(lockedR.status === 'บันทึกแล้ว' && JSON.parse(lockedR.items_json)[0].qty === 2 && lockedR.payment_method === 'โอน' && isTrue(lockedR.commission_paid), 'items, courier and paid flag untouched; payment now โอน');
+ok(round2(payDs('เงินสด').revenue) === round2(cashBefore - lockedR.total) && round2(payDs('โอน').revenue) === round2(transferBefore + lockedR.total), 'stats move the amount from เงินสด to โอน');
+ok(stock('a3') === sA3 - 2, 'stock unchanged by a payment-only edit');
+const snapL = JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === today && nonZero(x)).map(key).sort());
+api.nightlyMaintenance();
+ok(JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === today && nonZero(x)).map(key).sort()) === snapL, 'stats after a payment-only edit == nightly rebuild');
 
 console.log('19. LINE orders (LIFF page -> POS confirm)');
 api.setupV2();

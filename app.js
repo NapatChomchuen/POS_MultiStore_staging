@@ -548,6 +548,7 @@ function renderStoreGrid() {
 
 /* ---------------- Order entry (Page B) ---------------- */
 async function openStore(store, opts = {}) {
+  if (state.editing) { state.editing = null; updateEditBanner(); }
   state.currentStore = store;
   state.damageCart = {}; // a damage report belongs to one store
   updateDrawer();
@@ -892,6 +893,7 @@ function openCourierModal() {
   ensureCustomersLoaded();
   renderClosedBanner();
   renderCourierOptions();
+  if (state.editing) prefillEditCheckout();
   document.getElementById('modal-courier').classList.add('active');
 }
 
@@ -1108,7 +1110,7 @@ function confirmOrder() {
     document.getElementById('customer-search').focus();
     return;
   }
-  if (state.storeDevice && !state.pickedCourierId) {
+  if (state.storeDevice && !state.pickedCourierId && !(state.editing && state.editCourierStart === '__keep__')) {
     showToast('Pick the courier first');
     return;
   }
@@ -1140,7 +1142,12 @@ async function submitOrder(retryPayload) {
     payment_method: state.payMethod || 'transfer',
     client_uid: newClientUid(),
   }, state.pendingCustomerFields || {});
+  if (!retryPayload && state.editing) {
+    payload.order_id = state.editing.order.order_id;
+    payload.courier_client_id = editCourierClientId();
+  }
   state.lastSubmit = payload;
+  const action = payload.order_id ? 'editOrder' : 'submitOrder';
 
   const btn = document.getElementById('btn-save-order');
   const btnLabel = btn.innerHTML;
@@ -1150,9 +1157,10 @@ async function submitOrder(retryPayload) {
   try {
     // Saving is the one thing that must not give up early, and retrying is safe
     // because client_uid makes a repeat of the same order a no-op server-side.
-    const res = await apiPost('submitOrder', payload, { timeoutMs: 30000, retries: 2 });
+    const res = await apiPost(action, payload, { timeoutMs: 30000, retries: 2 });
     if (res.ok) {
       state.lastSubmit = null;
+      if (action === 'editOrder') { state.editing = null; updateEditBanner(); }
       applyStockAfter(res.stock_after);
       state.cart = {};
       resetProductQuantities();
@@ -1219,10 +1227,11 @@ function showResultModal(ok, res, payload) {
   document.getElementById('btn-result-close').className = ok ? 'btn-close-main' : 'btn-cancel';
 
   if (ok) {
-    title.textContent = res.duplicate ? 'Order already saved' : 'Order saved';
+    const edited = !!payload.order_id;
+    title.textContent = res.duplicate ? 'Order already saved' : edited ? 'Order updated' : 'Order saved';
     sub.textContent = res.duplicate
       ? 'This order was already in the sheet, so it was not saved twice'
-      : 'Saved to the Google Sheet';
+      : edited ? 'The old order was replaced (it stays in the sheet, marked as edited)' : 'Saved to the Google Sheet';
     const customerName = res.customer_name || payload.customer_name || '';
     const flags = [];
     if (res.after_hours) flags.push('<div class="order-flag flag-closed">' + ic('moon') + ' Saved while closed</div>');
@@ -1351,17 +1360,26 @@ function renderHistory() {
     }
 
     const voided = isVoided(o);
+    const replaced = voided && String(o.edit_note || '').indexOf('แก้เป็น') === 0;
+    const editable = !voided && canEditOrder(o);
     const lines = (o.items || []).map(it => `
       <div class="history-item-line">
         <span>${escapeHtml(it.item_name)} x${escapeHtml(String(it.qty))}</span>
         <span>฿${escapeHtml(String(it.line_total !== undefined ? it.line_total : (Number(it.price || 0) * Number(it.qty || 0))))}</span>
       </div>`).join('') || '<div class="history-item-line"><span>No item details</span></div>';
 
-    html += `
-      <div class="history-card${voided ? ' voided' : ''}" data-order-id="${escapeHtml(String(o.order_id))}">
+    const oid = escapeHtml(String(o.order_id));
+    const badge = replaced ? 'Edited (old)' : voided ? 'Voided' : o.edited_from ? 'Edited' : 'Saved';
+    html += `${voided ? '' : `
+      <div class="swipe-row" data-order-id="${oid}">
+        <div class="swipe-actions">
+          ${editable ? `<button type="button" class="swipe-btn edit" data-edit="${oid}">${ic('edit')}<span>${o.edit_lock ? 'Payment' : 'Edit'}</span></button>` : ''}
+          <button type="button" class="swipe-btn void" data-void="${oid}">${ic('trash')}<span>Void</span></button>
+        </div>`}
+      <div class="history-card${voided ? ' voided' : ''}" data-order-id="${oid}">
         <div class="history-card-head">
           <span class="history-time">${escapeHtml(time)}</span>
-          <span class="history-badge${voided ? ' void' : ''}">${escapeHtml(voided ? 'Voided' : 'Saved')}</span>
+          <span class="history-badge${voided ? ' void' : o.edited_from ? ' edited' : ''}">${escapeHtml(badge)}</span>
           <span class="history-total">฿${Number(o.total || 0).toLocaleString('en-US')}</span>
         </div>
         <div class="history-meta">${escapeHtml(o.user_name || '-')} · courier ${escapeHtml(o.courier || '-')}${o.customer_name ? ` · ${escapeHtml(o.customer_name)}` : ''}${o.payment_method ? ` · ${escapeHtml(PAY_LABEL_EN[o.payment_method] || o.payment_method)}` : ''}</div>
@@ -1372,13 +1390,248 @@ function renderHistory() {
         <div class="history-summary">${escapeHtml(o.item_summary || '')}</div>
         <div class="history-detail" hidden>
           ${lines}
-          <div class="history-order-id">No. ${escapeHtml(String(o.order_id))}</div>
-          ${voided ? '' : `<button class="history-void-btn" data-void="${escapeHtml(String(o.order_id))}">Void this order</button>`}
+          <div class="history-order-id">No. ${oid}${o.edited_from ? ` · replaces ${escapeHtml(o.edited_from)}` : ''}</div>
+          ${o.edit_note ? `<div class="history-edit-note">${escapeHtml(o.edit_note)}</div>` : ''}
+          ${o.edit_lock === 'paid' ? `<div class="history-edit-note">${ic('lock')} Courier already paid — only the payment method can be changed</div>` : ''}
+          ${o.edit_lock === 'line' ? `<div class="history-edit-note">${ic('lock')} LINE order — only the payment method can be changed</div>` : ''}
+          ${voided ? '' : `<div class="history-detail-btns">
+            ${editable ? `<button class="history-edit-btn" data-edit="${oid}">${ic('edit')} ${o.edit_lock ? 'Change payment' : 'Edit this order'}</button>` : ''}
+            <button class="history-void-btn" data-void="${oid}">Void this order</button>
+          </div>`}
         </div>
-      </div>`;
+      </div>${voided ? '' : '</div>'}`;
   });
 
   listEl.innerHTML = html;
+  if (!state.swipeHintShown && listEl.querySelector('.swipe-row')) {
+    state.swipeHintShown = true; // first visit: nudge the top card so people find the swipe
+    try {
+      if (!localStorage.getItem('pos_swipe_hint')) {
+        localStorage.setItem('pos_swipe_hint', '1');
+        const first = listEl.querySelector('.swipe-row');
+        first.classList.add('hint');
+        setTimeout(() => first.classList.remove('hint'), 1400);
+      }
+    } catch (e) { /* private mode */ }
+  }
+}
+
+/* ---------------- Edit an order (history: swipe left -> Edit) ----------------
+ * The server replaces the order in one step (void + save, same time, same saver
+ * and courier). Allowed for whoever saved it and for Owner/Admin — the server
+ * checks again. Orders whose courier pay is settled (or LINE orders) only get
+ * their payment method changed, in a small popup. */
+function canEditOrder(o) {
+  return String(o.client_id) === String(state.clientId) || isOwnerUser();
+}
+
+const SWIPE_W = 168; // width of the revealed buttons
+function setSwipe(row, open) {
+  document.querySelectorAll('.swipe-row.open').forEach(r => {
+    if (r === row && open) return;
+    r.classList.remove('open');
+    r.querySelector('.history-card').style.transform = '';
+  });
+  if (!row) return;
+  const card = row.querySelector('.history-card');
+  card.style.transition = '';
+  row.classList.toggle('open', open);
+  card.style.transform = open ? `translateX(-${row.querySelector('.swipe-actions').offsetWidth || SWIPE_W}px)` : '';
+}
+
+function bindHistorySwipe() {
+  const list = document.getElementById('history-list');
+  let drag = null;
+  list.addEventListener('pointerdown', e => {
+    const row = e.target.closest('.swipe-row');
+    if (!row || e.target.closest('.swipe-actions') || (e.pointerType === 'mouse' && e.button !== 0)) { drag = null; return; }
+    const w = row.querySelector('.swipe-actions').offsetWidth || SWIPE_W;
+    drag = { row, card: row.querySelector('.history-card'), x0: e.clientX, y0: e.clientY, base: row.classList.contains('open') ? -w : 0, w, dir: null, x: 0, id: e.pointerId };
+  });
+  list.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+    if (!drag.dir) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      drag.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      if (drag.dir === 'y') { drag = null; return; } // a scroll, not a swipe
+      try { drag.card.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      drag.card.style.transition = 'none';
+    }
+    drag.x = Math.max(-drag.w - 24, Math.min(0, drag.base + dx));
+    drag.card.style.transform = `translateX(${drag.x}px)`;
+  });
+  const end = () => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    if (d.dir !== 'x') return;
+    state.swipeEndAt = Date.now();
+    setSwipe(d.row, d.x < -d.w / 2);
+  };
+  list.addEventListener('pointerup', end);
+  list.addEventListener('pointercancel', end);
+  document.addEventListener('pointerdown', e => {
+    if (!e.target.closest('#history-list .swipe-row.open')) setSwipe(null, false);
+  });
+}
+
+function orderEditLabel(o) {
+  const ts = String(o.timestamp || '');
+  return `${ts.slice(0, 10)} ${ts.slice(11, 16)} · ฿${Number(o.total || 0).toLocaleString('en-US')}`;
+}
+
+function startEditOrder(orderId) {
+  const o = (state.orders || []).find(x => String(x.order_id) === String(orderId));
+  if (!o || isVoided(o)) return;
+  setSwipe(null, false);
+  if (o.edit_lock) { openPayEdit(o); return; }
+  state.editing = { order: o };
+  state.cart = {};
+  (o.items || []).forEach(it => {
+    const inv = state.invById[it.item_id];
+    const qty = Number(it.qty || 0);
+    if (qty > 0) state.cart[it.item_id] = { item_id: it.item_id, item_name: inv ? inv.item_name : it.item_name, price: Number(inv ? inv.price : it.price), qty };
+  });
+  syncProductQuantities();
+  renderSummary();
+  setPayMethod(o.payment_method === 'เงินสด' ? 'cash' : 'transfer');
+  updateEditBanner();
+  showPage('page-order');
+  showToast('Change the items, then tap Save changes');
+}
+
+function syncProductQuantities() {
+  resetProductQuantities();
+  Object.values(state.cart).forEach(it => {
+    const box = document.querySelector(`.product-box[data-id="${it.item_id}"]`);
+    if (box) {
+      box.classList.add('selected');
+      const badge = box.querySelector('.product-qty-badge');
+      if (badge) badge.textContent = it.qty;
+    }
+    const q = document.querySelector(`[data-qty-for="${it.item_id}"]`);
+    if (q) q.textContent = it.qty;
+  });
+}
+
+function updateEditBanner() {
+  const on = !!state.editing;
+  document.getElementById('edit-banner').hidden = !on;
+  document.getElementById('edit-banner-sub').textContent = on ? orderEditLabel(state.editing.order) : '';
+  document.getElementById('btn-save-order').textContent = on ? 'Save changes' : 'Place order';
+  document.getElementById('btn-confirm-order').textContent = on ? 'Save changes' : 'Place order';
+  document.querySelector('#modal-courier .modal-title').textContent = on ? 'Confirm changes' : 'Confirm order';
+}
+
+function cancelEditOrder(goBackToHistory) {
+  if (!state.editing) return;
+  state.editing = null;
+  state.cart = {};
+  resetProductQuantities();
+  renderSummary();
+  setPayMethod('transfer');
+  updateEditBanner();
+  if (goBackToHistory) openHistory();
+}
+
+/** Checkout popup while editing: start from what the order already has. */
+function prefillEditCheckout() {
+  const o = state.editing.order;
+  const search = document.getElementById('customer-search');
+  search.value = o.customer_name || '';
+  if (o.customer_phone || o.customer_address || o.customer_note) {
+    document.getElementById('customer-new-hint').hidden = false;
+    document.getElementById('customer-new-fields').hidden = false;
+    document.getElementById('customer-new-phone').value = o.customer_phone || '';
+    document.getElementById('customer-new-address').value = o.customer_address || '';
+    document.getElementById('customer-new-note').value = o.customer_note || '';
+    document.getElementById('customer-new-save').checked = false;
+  }
+  state.editCourierStart = null;
+  const chips = document.getElementById('courier-chips');
+  if (chips.hidden) {
+    // a rider editing their own order: the courier stays as it was
+    document.getElementById('courier-self').innerHTML = `${ic('bike')} <b>${escapeHtml(o.courier || '-')}</b> <span class="muted">(unchanged)</span>`;
+    return;
+  }
+  // chips (owner / shop tablet): light up the order's courier. pick: an id,
+  // '' = the owner's own "me" chip, null = courier not in the list (kept unless changed)
+  const ownerMine = !state.storeDevice && o.courier === myCourierName();
+  const match = (state.courierChoices || []).find(c => c.courier === o.courier);
+  const pick = ownerMine ? '' : match ? match.client_id : null;
+  chips.querySelectorAll('.courier-chip').forEach(b => b.classList.toggle('active', pick !== null && b.dataset.courierId === pick));
+  state.pickedCourierId = pick || '';
+  state.editCourierStart = pick === null ? '__keep__' : pick;
+  if (pick === null) {
+    document.getElementById('courier-self').innerHTML = `<span class="muted">Courier now: <b>${escapeHtml(o.courier || '-')}</b> — tap someone to change</span>`;
+  }
+}
+
+/** What to send as courier_client_id for an edit: '' = keep the order's courier. */
+function editCourierClientId() {
+  const picked = state.pickedCourierId || '';
+  if (state.editCourierStart === null) return ''; // no chips: rider, courier unchanged
+  if (state.editCourierStart === '__keep__') {
+    const active = document.querySelector('#courier-chips .courier-chip.active');
+    if (!active) return '';
+    return picked || state.clientId;
+  }
+  if (picked === state.editCourierStart) return '';
+  return picked || state.clientId; // owner tapped "me"
+}
+
+/* ---- payment-only popup ---- */
+function openPayEdit(o) {
+  state.payEdit = { order: o, method: o.payment_method === 'เงินสด' ? 'cash' : 'transfer' };
+  document.getElementById('payedit-order').textContent = orderEditLabel(o) + (o.customer_name ? ' · ' + o.customer_name : '');
+  document.getElementById('payedit-why').innerHTML = o.edit_lock === 'paid'
+    ? `${ic('lock')} The courier was already paid for this order, so only the payment method can change.`
+    : o.edit_lock === 'line' ? `${ic('lock')} This order came from LINE, so only the payment method can change.` : '';
+  setPayEditMethod(state.payEdit.method);
+  const btn = document.getElementById('btn-payedit-save');
+  btn.disabled = false;
+  btn.classList.remove('btn-done');
+  btn.textContent = 'Save';
+  document.getElementById('modal-payedit').classList.add('active');
+}
+
+function setPayEditMethod(m) {
+  state.payEdit.method = m === 'cash' ? 'cash' : 'transfer';
+  document.querySelectorAll('#payedit-methods .pay-btn').forEach(b => {
+    const on = b.dataset.paye === state.payEdit.method;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+}
+
+async function savePayEdit() {
+  const pe = state.payEdit;
+  if (!pe) return;
+  const btn = document.getElementById('btn-payedit-save');
+  const cancel = document.getElementById('btn-payedit-cancel');
+  btn.disabled = cancel.disabled = true;
+  btn.innerHTML = '<span class="spinner spinner-btn"></span>Saving...';
+  try {
+    const res = await apiPost('editOrder', {
+      store_id: state.currentStore.store_id, order_id: pe.order.order_id, payment_only: true,
+      payment_method: pe.method, user_name: state.user ? state.user.name : '', client_uid: newClientUid(),
+    }, { timeoutMs: 30000, retries: 2 });
+    if (!res.ok) throw new Error(res.error || 'save failed');
+    btn.innerHTML = `<span class="done-check">${ic('check')}</span>Saved`;
+    btn.classList.add('btn-done');
+    setTimeout(() => {
+      document.getElementById('modal-payedit').classList.remove('active');
+      cancel.disabled = false;
+      state.payEdit = null;
+      loadOrders();
+    }, 900);
+  } catch (err) {
+    console.error(err);
+    btn.disabled = cancel.disabled = false;
+    btn.textContent = 'Save';
+    showToast('Could not save: ' + (err.message || 'check the connection'));
+  }
 }
 
 async function voidOrder(orderId) {
@@ -1494,12 +1747,29 @@ function bindEvents() {
     renderHistory();
   });
 
+  bindHistorySwipe();
+  document.getElementById('btn-edit-cancel').addEventListener('click', () => cancelEditOrder(true));
+  document.getElementById('payedit-methods').addEventListener('click', e => {
+    const b = e.target.closest('[data-paye]');
+    if (b) setPayEditMethod(b.dataset.paye);
+  });
+  document.getElementById('btn-payedit-save').addEventListener('click', savePayEdit);
+  document.getElementById('btn-payedit-cancel').addEventListener('click', () => {
+    document.getElementById('modal-payedit').classList.remove('active');
+    state.payEdit = null;
+  });
   document.getElementById('history-list').addEventListener('click', (e) => {
-    const voidBtn = e.target.closest('.history-void-btn');
+    if (Date.now() - (state.swipeEndAt || 0) < 350) return; // the end of a swipe is not a tap
+    const editBtn = e.target.closest('[data-edit]');
+    if (editBtn) { startEditOrder(editBtn.dataset.edit); return; }
+    const voidBtn = e.target.closest('[data-void]');
     if (voidBtn) {
+      setSwipe(null, false);
       voidOrder(voidBtn.dataset.void);
       return;
     }
+    const openRow = e.target.closest('.swipe-row.open');
+    if (openRow) { setSwipe(null, false); return; } // tap an open card = close it
     const card = e.target.closest('.history-card');
     if (card) {
       const detail = card.querySelector('.history-detail');
