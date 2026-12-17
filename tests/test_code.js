@@ -442,6 +442,20 @@ const snapE = JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === toda
 api.nightlyMaintenance();
 ok(JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === today && nonZero(x)).map(key).sort()) === snapE, 'stats after edits == nightly rebuild');
 
+const cur = ordRow(r => r.order_id === e3.order_id);
+const rowsB = sheetObjs('Orders_shop_a').length, sB = stock('a3');
+const eP = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e3.order_id, items: [I('a3', 2)], payment_method: 'transfer',
+  customer_name: cur.customer_name, customer_phone: cur.customer_phone, customer_address: cur.customer_address, customer_note: cur.customer_note, client_uid: 'E-P' });
+const curA = ordRow(r => r.order_id === e3.order_id);
+ok(eP.ok && eP.payment_only && eP.order_id === e3.order_id && sheetObjs('Orders_shop_a').length === rowsB, 'full edit with the same items / customer / courier = payment changed in place, no new order');
+ok(curA.status === 'บันทึกแล้ว' && curA.payment_method === 'โอน' && String(curA.edit_note).indexOf('เปลี่ยนวิธีจ่าย') === 0 && stock('a3') === sB, '...order kept, note says payment changed, stock untouched');
+const eP2 = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e3.order_id, items: [I('a3', 2)], payment_method: 'transfer',
+  customer_name: cur.customer_name, client_uid: 'E-P2' });
+ok(eP2.ok && eP2.unchanged && sheetObjs('Orders_shop_a').length === rowsB, 'saving with nothing changed does nothing');
+const eC = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e3.order_id, items: [I('a3', 2)], payment_method: 'cash',
+  customer_name: 'ป้าใหม่', client_uid: 'E-C' });
+ok(eC.ok && !eC.payment_only && eC.edited_from === e3.order_id && ordRow(r => r.order_id === eC.order_id).customer_name === 'ป้าใหม่', 'changing the customer replaces the order');
+e3.order_id = eC.order_id; // later checks follow the current order
 const ydayRow = ordRow(r => r.order_id === 'ORD-1');
 const eY = post({ action: 'editOrder', client_id: 'CID-owner', store_id: 'shop_a', order_id: 'ORD-1', items: [I('a5', 1)], payment_method: 'cash', client_uid: 'E-Y' });
 ok(eY.ok && ordRow(r => r.order_id === eY.order_id).timestamp === ydayRow.timestamp, "editing yesterday's order keeps it on yesterday");

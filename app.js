@@ -1229,10 +1229,12 @@ function showResultModal(ok, res, payload) {
 
   if (ok) {
     const edited = !!payload.order_id;
-    title.textContent = res.duplicate ? 'Order already saved' : edited ? 'Order updated' : 'Order saved';
+    title.textContent = res.duplicate ? 'Order already saved' : res.unchanged ? 'Nothing changed' : edited ? 'Order updated' : 'Order saved';
     sub.textContent = res.duplicate
       ? 'This order was already in the sheet, so it was not saved twice'
-      : edited ? 'The old order was replaced (it stays in the sheet, marked as edited)' : 'Saved to the Google Sheet';
+      : res.unchanged ? 'The order is the same as before'
+      : res.payment_only ? 'Only the payment method changed — updated on the same order'
+      : edited ? 'The old order was replaced (it stays in the sheet, marked Replaced)' : 'Saved to the Google Sheet';
     const customerName = res.customer_name || payload.customer_name || '';
     const flags = [];
     if (res.after_hours) flags.push('<div class="order-flag flag-closed">' + ic('moon') + ' Saved while closed</div>');

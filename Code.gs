@@ -1483,6 +1483,20 @@ function orderEditLock_(r, storeId) {
  *  owner / shop tablet picks another. Locked orders (see orderEditLock_) only
  *  get their payment method changed, in place. Allowed for whoever saved the
  *  order and for Owner/Admin. Idempotent by client_uid. */
+/** Same item ids with the same quantities (order and price ignored). */
+function sameItems_(itemsJson, items) {
+  const count = list => {
+    const m = {};
+    (list || []).forEach(it => { const q = Number(it.qty || 0); if (q > 0) m[String(it.item_id)] = (m[String(it.item_id)] || 0) + q; });
+    return m;
+  };
+  let before;
+  try { before = JSON.parse(itemsJson || '[]'); } catch (err) { return false; }
+  const a = count(before), b = count(items);
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every(k => a[k] === b[k]);
+}
+
 function editOrderV2_(ss, body) {
   return withLock_(() => {
     const found = findOrderRow_(ss, body.store_id, body.order_id);
@@ -1505,7 +1519,8 @@ function editOrderV2_(ss, body) {
     const setCell = (h, v) => sh.getRange(found.rowNum, found.headers.indexOf(h) + 1).setValue(v);
 
     const lock = orderEditLock_(r, body.store_id);
-    if (lock || body.payment_only) {
+    // change the payment method on the order itself: no new order, nothing voided
+    const changePaymentInPlace = () => {
       const pay = paymentLabel_(body.payment_method);
       const before = String(r.payment_method || '');
       if (pay === before) return { ok: true, order_id: r.order_id, total: Number(r.total || 0), payment_only: true, lock: lock, unchanged: true };
@@ -1523,7 +1538,8 @@ function editOrderV2_(ss, body) {
       }
       invalidateDashboard_();
       return { ok: true, order_id: r.order_id, total: Number(r.total || 0), payment_only: true, lock: lock, payment_method: pay };
-    }
+    };
+    if (lock || body.payment_only) return changePaymentInPlace();
 
     const items = (body.items || []).filter(it => Number(it.qty) > 0);
     if (!items.length) return { ok: false, error: 'ไม่มีสินค้าในออเดอร์' };
@@ -1536,6 +1552,14 @@ function editOrderV2_(ss, body) {
       if (!u || isStoreDevice_(u)) return { ok: false, error: 'ไม่พบผู้ใช้ที่เลือกเป็นคนส่ง' };
       courier = courierNameOf_(u);
       courierClientId = String(u.client_id);
+    }
+
+    // Same items, customer and courier -> only the payment changed (or nothing):
+    // update in place. Replacing the order is only for real changes.
+    if (sameItems_(r.items_json, items) && courier === String(r.courier || '').trim()
+      && ['customer_name', 'customer_phone', 'customer_address', 'customer_note']
+        .every(h => String(body[h] || '').trim() === String(r[h] || '').trim())) {
+      return changePaymentInPlace();
     }
 
     voidOrderCore_(ss, { store_id: body.store_id, order_id: r.order_id, user_name: editorName }, found, 'คืนจากแก้ไขออเดอร์');
