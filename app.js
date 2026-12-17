@@ -1372,7 +1372,9 @@ function renderHistory() {
       </div>`).join('') || '<div class="history-item-line"><span>No item details</span></div>';
 
     const oid = escapeHtml(String(o.order_id));
-    const badge = replaced ? 'Edited (old)' : voided ? 'Voided' : o.edited_from ? 'Edited' : 'Saved';
+    const badge = replaced ? 'Edited (old)' : voided ? 'Voided' : 'Saved';
+    // yellow tag beside Saved: the order was edited (re-saved) or its payment changed
+    const editedTag = !voided && (o.edited_from || o.edit_note) ? '<span class="history-badge edited">Edited</span>' : '';
     html += `${voided ? '' : `
       <div class="swipe-row" data-order-id="${oid}">
         <div class="swipe-actions">
@@ -1382,7 +1384,7 @@ function renderHistory() {
       <div class="history-card${voided ? ' voided' : ''}" data-order-id="${oid}">
         <div class="history-card-head">
           <span class="history-time">${escapeHtml(time)}</span>
-          <span class="history-badge${voided ? ' void' : o.edited_from ? ' edited' : ''}">${escapeHtml(badge)}</span>
+          <span class="history-badge${voided ? ' void' : ''}">${escapeHtml(badge)}</span>${editedTag}
           <span class="history-total">฿${Number(o.total || 0).toLocaleString('en-US')}</span>
         </div>
         <div class="history-meta">${escapeHtml(o.user_name || '-')} · courier ${escapeHtml(o.courier || '-')}${o.customer_name ? ` · ${escapeHtml(o.customer_name)}` : ''}${o.payment_method ? ` · ${escapeHtml(PAY_LABEL_EN[o.payment_method] || o.payment_method)}` : ''}</div>

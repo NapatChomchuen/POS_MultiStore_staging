@@ -1149,7 +1149,7 @@ body.device-locked { overflow: hidden; }
 @keyframes swipe-hint { 0%, 100% { transform: translateX(0); } 35%, 60% { transform: translateX(-64px); } }
 @media (prefers-reduced-motion: reduce) { .swipe-row .history-card { transition: none; } .swipe-row.hint .history-card { animation: none; } }
 
-.history-badge.edited { color: #C2570A; background: #FFF2E8; }
+.history-badge.edited { color: #7A5A00; background: #FFE9A8; }
 .history-edit-note { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: #8A5A00; }
 .history-edit-note .ic { width: 13px; height: 13px; flex: none; }
 .history-detail-btns { display: flex; gap: 8px; }
