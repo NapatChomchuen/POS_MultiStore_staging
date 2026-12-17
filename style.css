@@ -1184,3 +1184,13 @@ body.device-locked { overflow: hidden; }
 #modal-payedit .btn-save { display: flex; align-items: center; justify-content: center; gap: 8px; }
 #modal-payedit .btn-save:disabled { opacity: 1; cursor: default; }
 #modal-payedit .btn-save.btn-done { background: var(--green-dark); animation: line-done-pop .45s cubic-bezier(.3,1.6,.5,1); }
+
+/* link between a replaced order and its replacement */
+.history-link {
+  align-self: flex-start; border: 0; background: none; padding: 2px 0; cursor: pointer;
+  font-family: inherit; font-size: 12px; font-weight: 800; color: #C2570A; text-decoration: underline; text-underline-offset: 2px;
+}
+.history-card.voided .history-link { text-decoration: underline; }
+.history-card.flash { animation: history-flash 1.6s ease-out; }
+@keyframes history-flash { 0%, 35% { box-shadow: 0 0 0 3px #FC8019; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .history-card.flash { animation: none; box-shadow: 0 0 0 3px #FC8019; } }

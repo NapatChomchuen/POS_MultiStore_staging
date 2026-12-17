@@ -1364,6 +1364,7 @@ function renderHistory() {
 
     const voided = isVoided(o);
     const replaced = voided && String(o.edit_note || '').indexOf('แก้เป็น') === 0;
+    const replacedBy = replaced ? (String(o.edit_note).match(/ORD-[\w-]+/) || [''])[0] : '';
     const editable = !voided && canEditOrder(o);
     const lines = (o.items || []).map(it => `
       <div class="history-item-line">
@@ -1372,7 +1373,7 @@ function renderHistory() {
       </div>`).join('') || '<div class="history-item-line"><span>No item details</span></div>';
 
     const oid = escapeHtml(String(o.order_id));
-    const badge = replaced ? 'Edited (old)' : voided ? 'Voided' : 'Saved';
+    const badge = replaced ? 'Replaced' : voided ? 'Voided' : 'Saved';
     // yellow tag beside Saved: the order was edited (re-saved) or its payment changed
     const editedTag = !voided && (o.edited_from || o.edit_note) ? '<span class="history-badge edited">Edited</span>' : '';
     html += `${voided ? '' : `
@@ -1395,7 +1396,9 @@ function renderHistory() {
         <div class="history-summary">${escapeHtml(o.item_summary || '')}</div>
         <div class="history-detail" hidden>
           ${lines}
-          <div class="history-order-id">No. ${oid}${o.edited_from ? ` · replaces ${escapeHtml(o.edited_from)}` : ''}</div>
+          <div class="history-order-id">No. ${oid}</div>
+          ${replacedBy ? `<button type="button" class="history-link" data-goto="${escapeHtml(replacedBy)}">Replaced by the new order ${escapeHtml(replacedBy)} →</button>` : ''}
+          ${o.edited_from ? `<button type="button" class="history-link" data-goto="${escapeHtml(o.edited_from)}">← Replaces the old order ${escapeHtml(o.edited_from)}</button>` : ''}
           ${o.edit_note ? `<div class="history-edit-note">${escapeHtml(o.edit_note)}</div>` : ''}
           ${o.edit_lock === 'paid' ? `<div class="history-edit-note">${ic('lock')} Courier already paid — only the payment method can be changed</div>` : ''}
           ${o.edit_lock === 'line' ? `<div class="history-edit-note">${ic('lock')} LINE order — only the payment method can be changed</div>` : ''}
@@ -1479,6 +1482,20 @@ function bindHistorySwipe() {
   document.addEventListener('pointerdown', e => {
     if (!e.target.closest('#history-list .swipe-row.open')) setSwipe(null, false);
   });
+}
+
+/** Jump from a replaced order to its replacement (and back): open it and flash it. */
+function gotoHistoryOrder(orderId) {
+  const card = document.querySelector(`#history-list .history-card[data-order-id="${CSS.escape(orderId)}"]`);
+  if (!card) { showToast('That order is not in this list' + (state.historyScope === 'mine' ? ' — try All' : '')); return; }
+  const detail = card.querySelector('.history-detail');
+  detail.hidden = false;
+  card.classList.add('open');
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  card.classList.remove('flash');
+  void card.offsetWidth; // restart the animation
+  card.classList.add('flash');
+  setTimeout(() => card.classList.remove('flash'), 1800);
 }
 
 function orderEditLabel(o) {
@@ -1765,6 +1782,8 @@ function bindEvents() {
   });
   document.getElementById('history-list').addEventListener('click', (e) => {
     if (Date.now() - (state.swipeEndAt || 0) < 350) return; // the end of a swipe is not a tap
+    const goto = e.target.closest('[data-goto]');
+    if (goto) { gotoHistoryOrder(goto.dataset.goto); return; }
     const editBtn = e.target.closest('[data-edit]');
     if (editBtn) { startEditOrder(editBtn.dataset.edit); return; }
     const voidBtn = e.target.closest('[data-void]');
