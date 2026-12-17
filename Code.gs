@@ -1523,7 +1523,9 @@ function editOrderV2_(ss, body) {
     const changePaymentInPlace = () => {
       const pay = paymentLabel_(body.payment_method);
       const before = String(r.payment_method || '');
-      if (pay === before) return { ok: true, order_id: r.order_id, total: Number(r.total || 0), payment_only: true, lock: lock, unchanged: true };
+      const same = { ok: true, order_id: r.order_id, total: Number(r.total || 0), payment_only: true, lock: lock,
+        courier: String(r.courier || ''), customer_name: String(r.customer_name || ''), timestamp: formatTimestamp_(r.timestamp) };
+      if (pay === before) return Object.assign(same, { unchanged: true });
       setCell('payment_method', pay);
       setCell('edit_note', `เปลี่ยนวิธีจ่าย ${before || 'ไม่ระบุ'} → ${pay || 'ไม่ระบุ'} โดย ${editorName} ${stamp}`);
       try {
@@ -1537,7 +1539,7 @@ function editOrderV2_(ss, body) {
         logError_('editOrder/stats', err, { order_id: r.order_id });
       }
       invalidateDashboard_();
-      return { ok: true, order_id: r.order_id, total: Number(r.total || 0), payment_only: true, lock: lock, payment_method: pay };
+      return Object.assign(same, { payment_method: pay });
     };
     if (lock || body.payment_only) return changePaymentInPlace();
 

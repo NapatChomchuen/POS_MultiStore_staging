@@ -451,6 +451,7 @@ ok(eP.ok && eP.payment_only && eP.order_id === e3.order_id && sheetObjs('Orders_
 ok(curA.status === 'บันทึกแล้ว' && curA.payment_method === 'โอน' && String(curA.edit_note).indexOf('เปลี่ยนวิธีจ่าย') === 0 && stock('a3') === sB, '...order kept, note says payment changed, stock untouched');
 const eP2 = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e3.order_id, items: [I('a3', 2)], payment_method: 'transfer',
   customer_name: cur.customer_name, client_uid: 'E-P2' });
+ok(eP.courier === cur.courier && eP.timestamp === cur.timestamp, 'payment-only reply carries the order\'s own courier and time (result popup)');
 ok(eP2.ok && eP2.unchanged && sheetObjs('Orders_shop_a').length === rowsB, 'saving with nothing changed does nothing');
 const eC = post({ action: 'editOrder', client_id: 'CID-f1', store_id: 'shop_a', order_id: e3.order_id, items: [I('a3', 2)], payment_method: 'cash',
   customer_name: 'ป้าใหม่', client_uid: 'E-C' });
