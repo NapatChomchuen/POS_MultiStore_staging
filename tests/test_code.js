@@ -442,6 +442,13 @@ const snapE = JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === toda
 api.nightlyMaintenance();
 ok(JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === today && nonZero(x)).map(key).sort()) === snapE, 'stats after edits == nightly rebuild');
 
+const ydayRow = ordRow(r => r.order_id === 'ORD-1');
+const eY = post({ action: 'editOrder', client_id: 'CID-owner', store_id: 'shop_a', order_id: 'ORD-1', items: [I('a5', 1)], payment_method: 'cash', client_uid: 'E-Y' });
+ok(eY.ok && ordRow(r => r.order_id === eY.order_id).timestamp === ydayRow.timestamp, "editing yesterday's order keeps it on yesterday");
+const snapY = JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === yday && nonZero(x)).map(key).sort());
+api.nightlyMaintenance();
+ok(JSON.stringify(sheetObjs('DailyStats').filter(x => x.date === yday && nonZero(x)).map(key).sort()) === snapY, "yesterday's stats after the edit == nightly rebuild");
+
 console.log('18c. edit lock once the courier is paid');
 ok(post({ action: 'resetCourierEarnings', client_id: 'CID-owner', courier: 'ไนซ์' }).ok, 'owner pays ไนซ์');
 const lockedO = get({ action: 'getOrders', store_id: 'shop_a', limit: 50, client_id: 'CID-f1' }).orders.find(o => o.order_id === e3.order_id);

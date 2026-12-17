@@ -1178,6 +1178,7 @@ async function submitOrder(retryPayload) {
   } finally {
     btn.disabled = false;
     btn.innerHTML = btnLabel;
+    if (!state.editing) btn.textContent = 'Place order'; // an edit that just saved ends edit mode
   }
 }
 
@@ -1311,7 +1312,9 @@ async function loadOrders() {
   try {
     const res = await apiGet('getOrders', { store_id: state.currentStore.store_id, limit: 100 });
     if (!res.ok) throw new Error(res.error || 'load failed');
-    state.orders = res.orders || [];
+    // newest first by the order's own time: an edited order is a new sheet row
+    // that keeps the original time, so row order alone would put it on top
+    state.orders = (res.orders || []).slice().sort((x, y) => String(y.timestamp || '').localeCompare(String(x.timestamp || '')));
     renderHistory();
   } catch (err) {
     console.error(err);
