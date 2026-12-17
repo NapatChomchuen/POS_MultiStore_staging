@@ -2561,7 +2561,7 @@ async function showEarningDetail(courier) {
         </div>
         ${o.lines.map(l => `
           <div class="earning-line">
-            <span>${escapeHtml(l.item_name)} ×${escapeHtml(String(l.qty))}</span>
+            <span>${escapeHtml(l.item_name)} ×${escapeHtml(String(l.qty))}${l.outsourced ? ' <span class="muted">(bought elsewhere)</span>' : ''}</span>
             ${l.skipped ? `<span class="muted">${SKIP_LABEL[l.skipped] || 'Not counted'}</span>` : ''}
           </div>`).join('')}
       </div>`).join('') || '<div class="history-empty">No unpaid orders</div>';

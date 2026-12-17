@@ -1087,8 +1087,8 @@ function statDeltasForOrder_(o, costById, sign, voided) {
     const lt = it.line_total !== undefined && it.line_total !== '' ? Number(it.line_total) : Number(it.price || 0) * q;
     const c = costById[String(it.item_id)];
     let lc = 0, lrc = 0;
-    if (it.outsourced) { lc = lt; lrc = lt; } // bought elsewhere: no profit, no loss
-    else if (c !== undefined) { lc = c * q; lrc = lt; }
+    // bought from another shop: costed like our own stock (owner's rule 2026-12-17), only labelled
+    if (c !== undefined) { lc = c * q; lrc = lt; }
     qty += q; rev += lt; cost += lc; revC += lrc;
     add('item', String(it.item_id), String(it.item_name || it.item_id), {
       orders: sign, qty: sign * q, revenue: sign * lt, cost: sign * lc, revenue_costed: sign * lrc,
@@ -1611,8 +1611,8 @@ function unpaidCommissionOrders_(ss) {
       const qty = Number(it.qty || 0);
       const lineTotal = it.line_total !== undefined ? Number(it.line_total) : Number(it.price || 0) * qty;
       const cost = costById[String(it.item_id)];
-      const line = { item_name: it.item_name, qty: qty, line_total: round2_(lineTotal), cost: null, margin: null, commission: 0, skipped: null };
-      if (it.outsourced) { line.skipped = 'outsourced'; return line; } // bought from another shop: no margin to share
+      const line = { item_name: it.item_name, qty: qty, line_total: round2_(lineTotal), cost: null, margin: null, commission: 0, skipped: null, outsourced: !!it.outsourced };
+      // a line bought from another shop counts like our own stock (only labelled)
       if (cost === undefined) { line.skipped = 'no_cost'; return line; } // unknown cost: left out, not counted as 0 cost
       line.cost = round2_(cost * qty);
       line.margin = round2_(lineTotal - cost * qty);

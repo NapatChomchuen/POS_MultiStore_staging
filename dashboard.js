@@ -895,7 +895,7 @@ async function showEarningDetail(courier) {
       ${res.orders.map(o => `
         <div class="list-item">
           <div class="top"><span>${esc(o.timestamp.slice(0, 16))} · ${esc(o.customer_name || 'ลูกค้าหน้าร้าน')}</span><b class="num">${baht(o.commission, 2)} ฿</b></div>
-          ${o.lines.map(l => `<div class="meta">${esc(l.item_name)} ×${esc(l.qty)} — ${l.skipped ? skip[l.skipped] || 'ไม่นับ'
+          ${o.lines.map(l => `<div class="meta">${esc(l.item_name)} ×${esc(l.qty)}${l.outsourced ? ' (ซื้อร้านอื่น)' : ''} — ${l.skipped ? skip[l.skipped] || 'ไม่นับ'
             : `ขาย ${baht(l.line_total, 2)} − ทุน ${baht(l.cost, 2)} = ${baht(l.margin, 2)} × ${pct}% = ${baht(l.commission, 2)}`}</div>`).join('')}
         </div>`).join('') || '<div class="muted small">ไม่มีออเดอร์ค้างจ่าย</div>'}`;
   } catch (err) {

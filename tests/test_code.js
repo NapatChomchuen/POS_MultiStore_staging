@@ -180,9 +180,12 @@ const payRev = round2(dsToday.filter(x => x.dim === 'pay').reduce((t, x) => t + 
 ok(dsToday.some(x => x.dim === 'pay') && payRev === round2(dsToday.find(x => x.dim === 'total').revenue), 'payment-method stats add up to the day total');
 ok(env.copies.length === 0, 'staging nightly makes NO Drive backup');
 const outRow = sheetObjs('DailyStats').find(x => x.date === today && x.dim === 'item' && x.key === 'a1');
-ok(outRow.cost === outRow.revenue_costed, 'outsourced line counts as zero profit (cost = revenue)');
+const a1Cost = Number(sheetObjs('Inventory').find(r => r.item_id === 'a1').cost_price);
+ok(outRow.outsourced > 0 && round2(outRow.cost) === round2(a1Cost * outRow.qty) && outRow.revenue_costed === outRow.revenue, 'outsourced line is costed at our own cost price (only labelled)');
 
 console.log('9. courier earnings');
+const outLine = get({ action: 'getCourierEarningDetail', client_id: 'CID-owner', courier: 'ไนซ์' }).orders.map(o => o.lines.find(l => l.outsourced)).find(Boolean);
+ok(outLine && !outLine.skipped && outLine.cost !== null && outLine.commission > 0, 'a line bought from another shop earns commission like any other (labelled outsourced)');
 ok(Array.isArray(get({ action: 'getCourierEarnings', client_id: 'CID-owner' }).earnings), 'earnings computed');
 const w0 = main.writes;
 ok(post({ action: 'resetCourierEarnings', client_id: 'CID-owner', courier: 'ไนซ์' }).ok, 'reset ok');
